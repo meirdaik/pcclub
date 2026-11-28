@@ -68,6 +68,40 @@ export default function ConnectionSetupModal({ onClose, onSaved }: ConnectionSet
     }
   };
 
+  const handleAutoDetectLan = async () => {
+    setTesting(true);
+    setTestResult(null);
+    const port = serverPort.trim() || '8000';
+    const probes = [
+      `http://127.0.0.1:${port}/api/system/info`,
+      ...(window.location.hostname && window.location.hostname !== 'localhost'
+        ? [`http://${window.location.hostname}:${port}/api/system/info`]
+        : []),
+    ];
+    for (const url of probes) {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.server_ip) {
+            setServerIp(data.server_ip);
+            setTestResult({
+              ok: true,
+              message: `✓ Auto-detected Club Server LAN IP: ${data.server_ip}:${port} (${data.club_name || 'PC Club'})`,
+            });
+            setTesting(false);
+            return;
+          }
+        }
+      } catch {}
+    }
+    setTestResult({
+      ok: false,
+      message: 'Could not auto-detect backend on localhost. Enter the main PC IPv4 manually.',
+    });
+    setTesting(false);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
@@ -121,17 +155,18 @@ export default function ConnectionSetupModal({ onClose, onSaved }: ConnectionSet
                 className="cyber-input"
                 value={serverIp}
                 onChange={(e) => setServerIp(e.target.value)}
-                placeholder="e.g. 10.72.49.124 or 127.0.0.1"
+                placeholder="e.g. 192.168.1.50 or 127.0.0.1"
                 style={styles.input}
                 required
               />
               <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
                 <button
                   type="button"
-                  onClick={() => setServerIp('10.72.49.124')}
+                  onClick={handleAutoDetectLan}
+                  disabled={testing}
                   style={{
                     fontSize: '11px',
-                    padding: '3px 8px',
+                    padding: '4px 9px',
                     backgroundColor: 'rgba(0, 240, 255, 0.15)',
                     border: '1px solid #00f0ff',
                     borderRadius: '4px',
@@ -139,14 +174,14 @@ export default function ConnectionSetupModal({ onClose, onSaved }: ConnectionSet
                     cursor: 'pointer',
                   }}
                 >
-                  ⚡ Use Current LAN: 10.72.49.124
+                  📡 Auto-Detect Server LAN IP
                 </button>
                 <button
                   type="button"
                   onClick={() => setServerIp('127.0.0.1')}
                   style={{
                     fontSize: '11px',
-                    padding: '3px 8px',
+                    padding: '4px 9px',
                     backgroundColor: 'rgba(255, 255, 255, 0.08)',
                     border: '1px solid rgba(255, 255, 255, 0.2)',
                     borderRadius: '4px',

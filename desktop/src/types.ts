@@ -5,6 +5,16 @@ export interface SessionInfo {
   remainingSeconds: number;
   balanceKzt?: number;
   isAdmin?: boolean;
+  isPaused?: boolean;
+}
+
+export interface StationOrder {
+  id: string;
+  pc_id: string;
+  description: string;
+  amount_kzt: number;
+  status: 'PENDING' | 'DELIVERED' | 'CANCELLED' | string;
+  created_at?: string | null;
 }
 
 export interface ServerMessage {

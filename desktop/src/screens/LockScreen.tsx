@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Shield, Cpu, HardDrive, Wifi, Lock, Zap, Monitor, Sparkles, CheckCircle2, KeyRound } from 'lucide-react';
+import { Shield, Cpu, HardDrive, Wifi, Lock, Zap, Monitor, Sparkles, CheckCircle2, KeyRound, BellRing } from 'lucide-react';
 import { SessionInfo } from '../types';
 import { getAppConfig, initAppConfig } from '../services/config';
 import { socketService } from '../services/socket';
@@ -12,35 +12,43 @@ interface LockScreenProps {
   onUnlock?: (session: SessionInfo) => void;
   onOpenAdmin?: () => void;
   onOpenAdminPin?: () => void;
+  onOpenSetup?: () => void;
 }
 
 interface TariffPill {
   id: string;
+  tariffId?: string;
   name: string;
   price: string;
+  priceKzt: number;
   durationSec: number;
   badge?: string;
 }
 
-const TARIFFS: TariffPill[] = [
-  { id: '1h', name: '1 HOUR', price: '1,000₸', durationSec: 3600 },
-  { id: '3h', name: '3 HOURS PACK', price: '2,500₸', durationSec: 10800, badge: 'HOT' },
-  { id: '5h', name: '5 HOURS PRO', price: '3,800₸', durationSec: 18000, badge: 'POPULAR' },
-  { id: 'night', name: 'ALL-NIGHT VIP', price: '5,500₸', durationSec: 28800, badge: 'BEST VALUE' },
+const DEFAULT_TARIFFS: TariffPill[] = [
+  { id: '1h', name: '1 HOUR', price: '1,000₸', priceKzt: 1000, durationSec: 3600 },
+  { id: '3h', name: '3 HOURS PACK', price: '2,500₸', priceKzt: 2500, durationSec: 10800, badge: 'HOT' },
+  { id: '5h', name: '5 HOURS PRO', price: '3,800₸', priceKzt: 3800, durationSec: 18000, badge: 'POPULAR' },
+  { id: 'night', name: 'ALL-NIGHT VIP', price: '5,500₸', priceKzt: 5500, durationSec: 28800, badge: 'BEST VALUE' },
 ];
 
-export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: LockScreenProps) {
+export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOpenSetup }: LockScreenProps) {
   const [config, setConfig] = useState(getAppConfig());
   const pcLabel = config.pcLabel || 'PC #1';
   const pcId = config.pcId || 'pc-001';
+  const pcNumber = config.pcNumber || 1;
+  const isVipStation = pcNumber > 8;
   const serverUrl = config.serverUrl;
 
   const [currentTime, setCurrentTime] = useState<string>('');
   const [currentDate, setCurrentDate] = useState<string>('');
   const [username, setUsername] = useState('player1');
   const [password, setPassword] = useState('player123');
-  const [selectedTariff, setSelectedTariff] = useState<TariffPill>(TARIFFS[0]);
+  const [tariffs, setTariffs] = useState<TariffPill[]>(DEFAULT_TARIFFS);
+  const [selectedTariff, setSelectedTariff] = useState<TariffPill>(DEFAULT_TARIFFS[0]);
+  const [payFromWallet, setPayFromWallet] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [receptionToast, setReceptionToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [isSetupOpen, setIsSetupOpen] = useState(false);
   const [isWsConnected, setIsWsConnected] = useState(socketService.isConnected());
@@ -54,6 +62,43 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
 
   // Parallax mouse position for Hero Watermark
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+
+  // Load live tariffs from backend filtered by station zone
+  useEffect(() => {
+    let active = true;
+    fetch(`${serverUrl}/api/admin/tariffs`, { signal: AbortSignal.timeout(4000) })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list: any[]) => {
+        if (!active || !Array.isArray(list) || list.length === 0) return;
+        const zoneFiltered = list.filter((t) => {
+          const z = String(t.zone || t.zone_name || '').toLowerCase();
+          return isVipStation ? z.includes('vip') : z.includes('standard');
+        });
+        const source = zoneFiltered.length > 0 ? zoneFiltered : list;
+        const mapped: TariffPill[] = source.slice(0, 6).map((t, idx) => ({
+          id: String(t.id || idx),
+          tariffId: String(t.id),
+          name: String(t.name || 'Package').toUpperCase(),
+          price: `${Number(t.price_kzt || 1000).toLocaleString()}₸`,
+          priceKzt: Number(t.price_kzt || 1000),
+          durationSec: Number(t.duration_minutes || 60) * 60,
+          badge:
+            Number(t.duration_minutes) >= 480
+              ? 'BEST VALUE'
+              : Number(t.duration_minutes) >= 300
+              ? 'POPULAR'
+              : Number(t.duration_minutes) >= 180
+              ? 'HOT'
+              : undefined,
+        }));
+        setTariffs(mapped);
+        setSelectedTariff(mapped[0]);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [serverUrl, isVipStation]);
 
   useEffect(() => {
     initAppConfig().then((cfg) => {
@@ -76,7 +121,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
           reservedFor: msg.reservation.user,
           reservedUntil: msg.reservation.starts_at || msg.reservation.ends_at,
         });
-      } else if (msg.type === 'reservation_update') {
+      } else if (msg.type === 'reservation_update' || msg.action === 'RESERVATION_UPDATE') {
         if (msg.is_reserved) {
           setReservation({
             isReserved: true,
@@ -102,7 +147,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
         now.toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
       );
       setIsWsConnected(socketService.isConnected());
-      setTokenAge((prev) => (prev >= 100 ? 0 : prev + 5));
+      setTokenAge((prev) => (prev >= 100 ? 0 : +(prev + 100 / 120).toFixed(2)));
     };
 
     updateTime();
@@ -120,17 +165,31 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
     return () => window.removeEventListener('mousemove', handleMouseMove);
   }, []);
 
-  // Listen for Ctrl+Shift+S admin shortcut to open Connection Setup
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && (e.key === 'S' || e.key === 's')) {
-        e.preventDefault();
-        setIsSetupOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  const handleCallReception = async () => {
+    try {
+      await fetch(`${serverUrl}/api/pc/${pcId}/call-admin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reason: 'Lock Screen Assistance / Top-Up',
+          message: `Player at ${pcLabel} requested reception assistance / cash top-up.`,
+        }),
+      });
+      socketService.sendCallAdmin(`Lock Screen assistance requested at ${pcLabel}`);
+      setReceptionToast(`🔔 Reception alerted! Cashier is heading to ${pcLabel}.`);
+    } catch {
+      setReceptionToast(`🔔 Alert dispatched for ${pcLabel}.`);
+    }
+    setTimeout(() => setReceptionToast(null), 5000);
+  };
+
+  const openSetup = () => {
+    if (onOpenSetup) {
+      onOpenSetup();
+    } else {
+      setIsSetupOpen(true);
+    }
+  };
 
   const handleManualUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -171,12 +230,24 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
               username: trimmedUser,
               password: password || undefined,
               remaining_seconds: isAdmin ? 99999 : selectedTariff.durationSec,
+              tariff_id: !isAdmin ? selectedTariff.tariffId : undefined,
+              charge_balance: !isAdmin && payFromWallet,
+              payment_method: payFromWallet ? 'BALANCE' : 'CASH',
             }),
             signal: AbortSignal.timeout(4000),
           });
 
-          if (response.status === 401) {
-            setError('Invalid username or password.');
+          if (response.status === 401 || response.status === 402 || response.status === 403) {
+            const errJson = await response.json().catch(() => ({}));
+            const detail =
+              errJson?.error?.message ||
+              errJson?.detail ||
+              (response.status === 402
+                ? 'Insufficient wallet balance. Click Call Reception to top up!'
+                : response.status === 403
+                ? 'Account is blocked or station is reserved.'
+                : 'Invalid username or password.');
+            setError(detail);
             setLoading(false);
             return;
           }
@@ -203,7 +274,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
           username: authData.username || trimmedUser,
           remainingSeconds: authData.remaining_seconds || (isAdmin ? 99999 : selectedTariff.durationSec),
           isAdmin: Boolean(authData.is_admin || isAdmin),
-          balanceKzt: authData.balance,
+          balanceKzt: authData.balance_kzt ?? authData.balance,
         });
       }
     } else {
@@ -231,11 +302,24 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
             <span style={styles.logoText}>CYBER CLUB ARENA</span>
             <span style={styles.arenaStatusPill}>
               <Sparkles size={11} style={{ marginRight: 4 }} />
-              VIP ESPORTS RIG
+              {isVipStation ? 'VIP ESPORTS RIG' : 'STANDARD ARENA RIG'}
             </span>
           </div>
 
           <div style={styles.headerRightControls}>
+            <button
+              onClick={handleCallReception}
+              className="cyber-button secondary"
+              style={{
+                ...styles.headerBtn,
+                borderColor: '#ffaa00',
+                color: '#ffca55',
+                backgroundColor: 'rgba(255, 170, 0, 0.14)',
+              }}
+              title="Ring Cashier Desk for cash top-up or help"
+            >
+              <BellRing size={13} style={{ marginRight: 6 }} /> CALL RECEPTION
+            </button>
             {onOpenAdminPin && (
               <button
                 onClick={onOpenAdminPin}
@@ -252,7 +336,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
               </button>
             )}
             <button
-              onClick={() => setIsSetupOpen(true)}
+              onClick={openSetup}
               className="cyber-button secondary"
               style={styles.headerBtn}
               title="Configure Server LAN IP and Station ID (Ctrl+Shift+S)"
@@ -281,11 +365,32 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
           <motion.div
             initial={{ opacity: 0, y: -20 }}
             animate={{ opacity: 1, y: 0 }}
-            onClick={() => setIsSetupOpen(true)}
+            onClick={openSetup}
             style={styles.disconnectedBanner}
             title="Click to configure Server IP"
           >
             <span>⚠️ Server Disconnected at {serverUrl} — Click here or press Ctrl+Shift+S to open Connection Setup</span>
+          </motion.div>
+        )}
+
+        {receptionToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            style={{
+              margin: '8px 0',
+              padding: '10px 18px',
+              backgroundColor: 'rgba(255, 170, 0, 0.18)',
+              border: '1px solid #ffaa00',
+              borderRadius: '8px',
+              color: '#fde68a',
+              fontSize: '12px',
+              fontWeight: 700,
+              textAlign: 'center',
+              zIndex: 5,
+            }}
+          >
+            {receptionToast}
           </motion.div>
         )}
 
@@ -377,9 +482,9 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
               <p style={styles.cardSubtitle}>Select a session package and enter your credentials</p>
             </div>
 
-            {/* Interactive Tariff Pills */}
+            {/* Interactive Tariff Pills (Live from Backend) */}
             <div style={styles.tariffGrid}>
-              {TARIFFS.map((t) => {
+              {tariffs.map((t) => {
                 const isSelected = selectedTariff.id === t.id;
                 return (
                   <button
@@ -407,6 +512,44 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin }: Lo
                   </button>
                 );
               })}
+            </div>
+
+            {/* Wallet vs Desk Payment Switch */}
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+              <button
+                type="button"
+                onClick={() => setPayFromWallet(true)}
+                style={{
+                  flex: 1,
+                  padding: '6px 10px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  borderRadius: '8px',
+                  border: `1px solid ${payFromWallet ? '#00ff88' : 'rgba(255,255,255,0.1)'}`,
+                  backgroundColor: payFromWallet ? 'rgba(0, 255, 136, 0.12)' : 'rgba(15, 23, 42, 0.5)',
+                  color: payFromWallet ? '#00ff88' : '#94a3b8',
+                  cursor: 'pointer',
+                }}
+              >
+                💳 Pay from Club Wallet
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayFromWallet(false)}
+                style={{
+                  flex: 1,
+                  padding: '6px 10px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  borderRadius: '8px',
+                  border: `1px solid ${!payFromWallet ? '#00f0ff' : 'rgba(255,255,255,0.1)'}`,
+                  backgroundColor: !payFromWallet ? 'rgba(0, 240, 255, 0.12)' : 'rgba(15, 23, 42, 0.5)',
+                  color: !payFromWallet ? '#00f0ff' : '#94a3b8',
+                  cursor: 'pointer',
+                }}
+              >
+                🧾 Pay at Cashier / Post-Pay
+              </button>
             </div>
 
             {/* Form */}

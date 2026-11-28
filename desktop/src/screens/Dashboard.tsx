@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Play, Sparkles, Flame, Clock } from 'lucide-react';
-import { SessionInfo, GameItem, MenuItem, CartItem, SystemStats } from '../types';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Play, Sparkles, Flame, Clock, PlusCircle, PauseCircle } from 'lucide-react';
+import { SessionInfo, GameItem, MenuItem, CartItem, SystemStats, StationOrder } from '../types';
 import { socketService } from '../services/socket';
 import { getAppConfig } from '../services/config';
 import GameCard3D from '../components/GameCard3D';
@@ -8,6 +9,7 @@ import GameCard3D from '../components/GameCard3D';
 interface DashboardProps {
   session: SessionInfo;
   onSessionEnd: () => void;
+  onUpdateSession?: (patch: Partial<SessionInfo>) => void;
 }
 
 type TabType = 'games' | 'browser' | 'bar' | 'admin' | 'system';
@@ -47,6 +49,33 @@ const SENET_GAMES: GameItem[] = [
     icon: '⚡',
     exePath: 'C:\\Riot Games\\Riot Client\\RiotClientServices.exe',
     popular: true,
+  },
+  {
+    id: 'apex',
+    name: 'Apex Legends',
+    category: 'Shooter',
+    icon: '🔥',
+    exePath: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Apex Legends\\r5apex.exe',
+    uriScheme: 'steam://rungameid/1172470',
+    popular: true,
+  },
+  {
+    id: 'pubg',
+    name: 'PUBG: Battlegrounds',
+    category: 'Shooter',
+    icon: '🪖',
+    exePath: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\PUBG\\TslGame\\Binaries\\Win64\\TslGame.exe',
+    uriScheme: 'steam://rungameid/578080',
+    popular: true,
+  },
+  {
+    id: 'cyberpunk',
+    name: 'Cyberpunk 2077',
+    category: 'Popular',
+    icon: '🤖',
+    exePath: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Cyberpunk 2077\\bin\\x64\\Cyberpunk2077.exe',
+    uriScheme: 'steam://rungameid/1091500',
+    popular: false,
   },
   {
     id: 'browser_app',
@@ -317,7 +346,7 @@ function BrowserFallbackView({ url }: { url: string }) {
   );
 }
 
-export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
+export default function Dashboard({ session, onSessionEnd, onUpdateSession }: DashboardProps) {
   const config = getAppConfig();
   const pcLabel = config.pcLabel;
   const pcId = config.pcId;
@@ -330,13 +359,17 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
   const [hoveredGame, setHoveredGame] = useState<GameItem | null>(null);
   const [runningGameId, setRunningGameId] = useState<string | null>(null);
   const [gameCategoryFilter, setGameCategoryFilter] = useState<string>('all');
+  const [showExtendPopover, setShowExtendPopover] = useState(false);
+  const [extending, setExtending] = useState(false);
 
   // Embedded in-system browser state
   const [browserUrl, setBrowserUrl] = useState<string>('https://www.youtube.com');
   const [inputUrl, setInputUrl] = useState<string>('https://www.youtube.com');
 
-  // Food bar cart
+  // Food bar cart & live order tracker
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [barPayFromBalance, setBarPayFromBalance] = useState<boolean>(true);
+  const [stationOrders, setStationOrders] = useState<StationOrder[]>([]);
   const [orderFeedback, setOrderFeedback] = useState<string | null>(null);
 
   // Call admin
@@ -399,28 +432,54 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
     }
   }, [secondsLeft]);
 
-  // Session timer
+  // Sync timer when server updates remainingSeconds (e.g. EXTEND / RESUME)
   useEffect(() => {
     setSecondsLeft(session.remainingSeconds);
-  }, [session.remainingSeconds]);
+    window.electronAPI?.updateHudState?.({
+      pcLabel,
+      remainingSeconds: session.remainingSeconds,
+      username: session.username,
+    });
+  }, [session.remainingSeconds, pcLabel, session.username]);
+
+  // Stable 1-second session countdown (freezes when paused; never recreates interval per tick)
+  const sessionEndRef = useRef(onSessionEnd);
+  sessionEndRef.current = onSessionEnd;
+  const secondsRef = useRef(secondsLeft);
+  secondsRef.current = secondsLeft;
 
   useEffect(() => {
-    if (secondsLeft <= 0) {
-      onSessionEnd();
-      return;
-    }
+    if (session.isPaused) return;
     const timer = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
-          onSessionEnd();
+          sessionEndRef.current();
           return 0;
         }
-        return prev - 1;
+        const next = prev - 1;
+        // Silently sync remaining seconds into heartbeat telemetry every 5s
+        if (next % 5 === 0) {
+          socketService.updateSessionTelemetry('ACTIVE', next, undefined, undefined, false);
+        }
+        return next;
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [secondsLeft, onSessionEnd]);
+  }, [session.isPaused]);
+
+  const loadStationOrders = useCallback(() => {
+    fetch(`${serverUrl}/api/pc/${pcId}/orders`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows) => {
+        if (Array.isArray(rows)) setStationOrders(rows);
+      })
+      .catch(() => {});
+  }, [serverUrl, pcId]);
+
+  useEffect(() => {
+    loadStationOrders();
+  }, [loadStationOrders]);
 
   // Fetch real system specs via Electron IPC
   useEffect(() => {
@@ -429,7 +488,7 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
     }
   }, []);
 
-  // Fetch station chat history & subscribe to incoming admin messages
+  // Fetch station chat history & subscribe to incoming admin messages + order updates
   useEffect(() => {
     fetch(`${serverUrl}/api/pc/${pcId}/chat`)
       .then((r) => r.json())
@@ -445,24 +504,38 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
       .catch(() => {});
 
     const unsub = socketService.onMessage((msg) => {
+      if (msg.action === 'ORDER_UPDATE') {
+        loadStationOrders();
+      }
       if (msg.action === 'CHAT_MESSAGE' || msg.type === 'chat_ack') {
         const payload = (msg.message || msg) as any;
         if (payload?.text) {
-          setChatMessages((prev) => [
-            ...prev,
-            {
-              id: payload.id || `msg-${Date.now()}`,
-              sender: payload.sender || 'Club Admin',
-              text: payload.text,
-              timestamp: payload.timestamp || Date.now(),
-            },
-          ]);
-          playAlertTone(850, 1);
+          setChatMessages((prev) => {
+            const incomingId = payload.id || `msg-${Date.now()}`;
+            // Deduplicate by server ID or matching recent message from same sender
+            if (prev.some((m) => m.id === incomingId)) return prev;
+            const last = prev[prev.length - 1];
+            if (last && last.sender === (payload.sender || 'Club Admin') && last.text === payload.text) {
+              return prev;
+            }
+            return [
+              ...prev,
+              {
+                id: incomingId,
+                sender: payload.sender || 'Club Admin',
+                text: payload.text,
+                timestamp: payload.timestamp || Date.now(),
+              },
+            ];
+          });
+          if (payload.sender !== session.username) {
+            playAlertTone(850, 1);
+          }
         }
       }
     });
     return unsub;
-  }, [serverUrl, pcId]);
+  }, [serverUrl, pcId, session.username, loadStationOrders]);
 
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -472,23 +545,62 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
     if (!chatInput.trim()) return;
     const text = chatInput.trim();
     setChatInput('');
-    const newMsg = {
-      id: `client-${Date.now()}`,
-      sender: session.username,
-      text,
-      timestamp: Date.now(),
-    };
-    setChatMessages((prev) => [...prev, newMsg]);
-
-    socketService.sendChatMessage(text, session.username);
     try {
-      await fetch(`${serverUrl}/api/pc/${pcId}/chat`, {
+      const res = await fetch(`${serverUrl}/api/pc/${pcId}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: text, sender: session.username }),
       });
+      if (res.ok) {
+        const json = await res.json();
+        const serverMsg = json.data;
+        if (serverMsg?.id) {
+          setChatMessages((prev) => (prev.some((m) => m.id === serverMsg.id) ? prev : [...prev, serverMsg]));
+          return;
+        }
+      }
     } catch {
-      // offline / ws fallback handled
+      // fallback to WS only if HTTP failed
+      socketService.sendChatMessage(text, session.username);
+    }
+    setChatMessages((prev) => [
+      ...prev,
+      { id: `client-${Date.now()}`, sender: session.username, text, timestamp: Date.now() },
+    ]);
+  };
+
+  const handleSelfExtend = async (additionalSeconds: number, costKzt: number) => {
+    setExtending(true);
+    try {
+      const res = await fetch(`${serverUrl}/api/pc/${pcId}/extend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          additional_seconds: additionalSeconds,
+          charge_balance: true,
+          cost_kzt: costKzt,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.data) {
+        const nextRem = Number(json.data.remaining_seconds || secondsLeft + additionalSeconds);
+        const nextBal = json.data.balance_kzt;
+        setSecondsLeft(nextRem);
+        onUpdateSession?.({
+          remainingSeconds: nextRem,
+          ...(nextBal !== undefined && nextBal !== null ? { balanceKzt: nextBal } : {}),
+        });
+        setShowExtendPopover(false);
+        setLaunchToast(`⏱️ Added +${Math.round(additionalSeconds / 60)} min from wallet! (-${costKzt.toLocaleString()} ₸)`);
+      } else {
+        const detail = json?.error?.message || json?.detail || 'Insufficient balance to extend session.';
+        setLaunchToast(`⚠️ ${detail}`);
+      }
+    } catch {
+      setLaunchToast('⚠️ Could not reach club server to extend session.');
+    } finally {
+      setExtending(false);
+      setTimeout(() => setLaunchToast(null), 4500);
     }
   };
 
@@ -561,19 +673,27 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
         body: JSON.stringify({
           items: cart.map((c) => ({ name: c.name, quantity: c.quantity, price_kzt: c.priceKzt })),
           total_kzt: cartTotal,
+          username: session.username,
+          pay_from_balance: barPayFromBalance,
           note: `Order from ${pcLabel} for ${session.username}`,
         }),
       });
+      const json = await res.json().catch(() => ({}));
       if (res.ok) {
-        setOrderFeedback(`Order placed! Total: ${cartTotal.toLocaleString()} ₸. Admin will deliver to ${pcLabel}.`);
+        if (json?.data?.balance_kzt !== undefined && json?.data?.balance_kzt !== null) {
+          onUpdateSession?.({ balanceKzt: json.data.balance_kzt });
+        }
+        setOrderFeedback(
+          `Order placed! Total: ${cartTotal.toLocaleString()} ₸ (${barPayFromBalance ? 'Paid via Wallet' : 'Cash on Delivery'}). Admin will deliver to ${pcLabel}.`,
+        );
         setCart([]);
+        loadStationOrders();
       } else {
-        setOrderFeedback('Order recorded locally. Operator notified!');
-        setCart([]);
+        const errDetail = json?.error?.message || json?.detail || 'Order could not be placed.';
+        setOrderFeedback(`⚠️ ${errDetail}`);
       }
     } catch {
-      setOrderFeedback('Order recorded locally. Operator notified!');
-      setCart([]);
+      setOrderFeedback('⚠️ Offline: could not send order to club bar.');
     }
     setTimeout(() => setOrderFeedback(null), 5000);
   };
@@ -712,13 +832,63 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
         </div>
 
         {/* Right Player & Shell Controls */}
-        <div style={styles.headerRight}>
+        <div style={{ ...styles.headerRight, position: 'relative' }}>
           <div style={styles.balanceWidget}>
-            <span style={styles.balanceLabel}>ACCOUNT BALANCE</span>
+            <span style={styles.balanceLabel}>@{session.username.toUpperCase()} • WALLET</span>
             <span style={styles.balanceDigits}>
-              {session.balanceKzt ? `${session.balanceKzt.toLocaleString()} ₸` : '5,000 ₸'}
+              {session.balanceKzt !== undefined ? `${session.balanceKzt.toLocaleString()} ₸` : '5,000 ₸'}
             </span>
           </div>
+
+          <button
+            onClick={() => setShowExtendPopover((v) => !v)}
+            className="cyber-button"
+            style={{ ...styles.headerBtn, display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+            title="Buy extra time directly from your club wallet"
+          >
+            <PlusCircle size={13} /> + TIME
+          </button>
+
+          {showExtendPopover && (
+            <div
+              className="glass-panel"
+              style={{
+                position: 'absolute',
+                top: '54px',
+                right: '140px',
+                width: '270px',
+                padding: '14px',
+                borderRadius: '12px',
+                border: '1px solid #00f0ff',
+                backgroundColor: 'rgba(8, 14, 30, 0.96)',
+                boxShadow: '0 14px 36px rgba(0, 0, 0, 0.75)',
+                zIndex: 500,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              <div style={{ fontSize: '11px', fontWeight: 800, color: '#00f0ff', letterSpacing: '1px' }}>
+                EXTEND FROM WALLET BALANCE
+              </div>
+              {[
+                { label: '+30 Minutes', sec: 1800, cost: 500 },
+                { label: '+1 Hour', sec: 3600, cost: 1000 },
+                { label: '+3 Hours Pack', sec: 10800, cost: 2500 },
+              ].map((opt) => (
+                <button
+                  key={opt.sec}
+                  disabled={extending}
+                  onClick={() => handleSelfExtend(opt.sec, opt.cost)}
+                  className="cyber-button secondary"
+                  style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', fontSize: '12px' }}
+                >
+                  <span>{opt.label}</span>
+                  <strong style={{ color: '#00ff88' }}>{opt.cost.toLocaleString()} ₸</strong>
+                </button>
+              ))}
+            </div>
+          )}
 
           <button
             onClick={() => {
@@ -741,6 +911,47 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
           </button>
         </div>
       </header>
+
+      {/* Paused Session Frosted Overlay */}
+      {session.isPaused && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(6, 12, 28, 0.88)',
+            backdropFilter: 'blur(18px)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 99990,
+            textAlign: 'center',
+            padding: '24px',
+          }}
+        >
+          <PauseCircle size={64} color="#38bdf8" style={{ marginBottom: '16px' }} />
+          <h1 style={{ fontFamily: 'var(--font-cyber)', fontSize: '34px', color: '#38bdf8', margin: '0 0 8px 0', letterSpacing: '3px' }}>
+            SESSION PAUSED
+          </h1>
+          <p style={{ color: '#cbd5e1', fontSize: '15px', maxWidth: '460px', margin: '0 0 18px 0' }}>
+            Your countdown timer is safely frozen by the Club Administrator. Ask the cashier to resume whenever you are ready.
+          </p>
+          <div
+            style={{
+              padding: '12px 28px',
+              borderRadius: '12px',
+              border: '1px solid #38bdf8',
+              backgroundColor: 'rgba(56, 189, 248, 0.14)',
+              fontFamily: 'var(--font-cyber)',
+              fontSize: '30px',
+              fontWeight: 900,
+              color: '#fff',
+            }}
+          >
+            {formatTime(secondsLeft)} FROZEN
+          </div>
+        </div>
+      )}
 
       {/* Low-Time Warning Notification Banner */}
       {lowTimeAlert && (
@@ -825,13 +1036,16 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
         {/* TAB 1: GAMES & LAUNCHERS (3D TILT CARDS & DYNAMIC HERO BANNER) */}
         {activeTab === 'games' && (
           <div style={styles.tabPane}>
-            {/* Dynamic Hero Banner */}
+            {/* Dynamic Hero Banner with AnimatePresence Crossfade */}
             {(() => {
               const hero = hoveredGame || SENET_GAMES[1];
               const heroImgs: Record<string, string> = {
                 cs2: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=1400&q=80',
                 dota2: 'https://images.unsplash.com/photo-1511512578047-dfb367046420?auto=format&fit=crop&w=1400&q=80',
                 valorant: 'https://images.unsplash.com/photo-1538481199705-c710c4e965fc?auto=format&fit=crop&w=1400&q=80',
+                apex: 'https://images.unsplash.com/photo-1552820728-8b83bb6b773f?auto=format&fit=crop&w=1400&q=80',
+                cyberpunk: 'https://images.unsplash.com/photo-1605810230434-7631ac76ec81?auto=format&fit=crop&w=1400&q=80',
+                pubg: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?auto=format&fit=crop&w=1400&q=80',
                 steam: 'https://images.unsplash.com/photo-1612287232049-74d6c44fa784?auto=format&fit=crop&w=1400&q=80',
                 discord: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1400&q=80',
                 youtube_app: 'https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?auto=format&fit=crop&w=1400&q=80',
@@ -840,12 +1054,19 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
 
               return (
                 <div style={styles.heroBanner}>
-                  <div
-                    style={{
-                      ...styles.heroBannerBg,
-                      backgroundImage: `url(${heroBg})`,
-                    }}
-                  />
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={hero.id}
+                      initial={{ opacity: 0.2, scale: 1.03 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0.2 }}
+                      transition={{ duration: 0.35 }}
+                      style={{
+                        ...styles.heroBannerBg,
+                        backgroundImage: `url(${heroBg})`,
+                      }}
+                    />
+                  </AnimatePresence>
                   <div style={styles.heroBannerOverlay} />
 
                   <div style={styles.heroBannerContent}>
@@ -919,9 +1140,15 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
                   game={game}
                   isRunning={runningGameId === game.id}
                   onLaunch={handleLaunchGame}
-                  onKill={() => {
+                  onKill={async () => {
+                    const exeName = game.exePath.split('\\').pop();
+                    if (exeName && exeName.endsWith('.exe')) {
+                      await window.electronAPI?.killProcess?.({ name: exeName });
+                    }
                     setRunningGameId(null);
-                    setLaunchToast(`Terminated ${game.name}`);
+                    socketService.updateSessionTelemetry('ACTIVE', secondsLeft, null, session.username);
+                    setLaunchToast(`⏹ Terminated ${game.name}`);
+                    setTimeout(() => setLaunchToast(null), 3000);
                   }}
                   onHover={setHoveredGame}
                 />
@@ -1139,6 +1366,43 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
               )}
 
               <div style={styles.cartSummary}>
+                <div style={{ display: 'flex', gap: '6px', marginBottom: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setBarPayFromBalance(true)}
+                    style={{
+                      flex: 1,
+                      padding: '6px 8px',
+                      borderRadius: '6px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      border: `1px solid ${barPayFromBalance ? '#00ff88' : 'rgba(255,255,255,0.12)'}`,
+                      backgroundColor: barPayFromBalance ? 'rgba(0,255,136,0.14)' : 'transparent',
+                      color: barPayFromBalance ? '#00ff88' : '#94a3b8',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    💳 Club Wallet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBarPayFromBalance(false)}
+                    style={{
+                      flex: 1,
+                      padding: '6px 8px',
+                      borderRadius: '6px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      border: `1px solid ${!barPayFromBalance ? '#00f0ff' : 'rgba(255,255,255,0.12)'}`,
+                      backgroundColor: !barPayFromBalance ? 'rgba(0,240,255,0.14)' : 'transparent',
+                      color: !barPayFromBalance ? '#00f0ff' : '#94a3b8',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    💵 Pay Cash
+                  </button>
+                </div>
+
                 <div style={styles.totalRow}>
                   <span>TOTAL AMOUNT:</span>
                   <span style={styles.totalSum}>{cartTotal.toLocaleString()} ₸</span>
@@ -1152,6 +1416,60 @@ export default function Dashboard({ session, onSessionEnd }: DashboardProps) {
                   ORDER TO {pcLabel}
                 </button>
               </div>
+
+              {/* Live Order Status Tracker */}
+              {stationOrders.length > 0 && (
+                <div style={{ marginTop: '14px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '12px' }}>
+                  <div style={{ fontSize: '10px', fontWeight: 800, color: '#94a3b8', letterSpacing: '1px', marginBottom: '8px' }}>
+                    MY RECENT ORDERS ({stationOrders.length})
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '140px', overflowY: 'auto' }}>
+                    {stationOrders.slice(0, 4).map((ord) => (
+                      <div
+                        key={ord.id}
+                        style={{
+                          padding: '7px 10px',
+                          borderRadius: '8px',
+                          backgroundColor: 'rgba(5, 7, 18, 0.6)',
+                          border: '1px solid rgba(255,255,255,0.08)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '8px',
+                          fontSize: '11px',
+                        }}
+                      >
+                        <span style={{ color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {ord.description}
+                        </span>
+                        <span
+                          style={{
+                            fontWeight: 800,
+                            fontSize: '10px',
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            flexShrink: 0,
+                            backgroundColor:
+                              ord.status === 'DELIVERED'
+                                ? 'rgba(0, 255, 136, 0.18)'
+                                : ord.status === 'CANCELLED'
+                                ? 'rgba(255, 0, 85, 0.18)'
+                                : 'rgba(245, 158, 11, 0.2)',
+                            color:
+                              ord.status === 'DELIVERED'
+                                ? '#00ff88'
+                                : ord.status === 'CANCELLED'
+                                ? '#ff4d88'
+                                : '#f59e0b',
+                          }}
+                        >
+                          {ord.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

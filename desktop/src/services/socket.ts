@@ -31,14 +31,17 @@ class SocketService {
     remainingSeconds: number,
     activeGame?: string | null,
     currentUser?: string | null,
+    immediate = true,
   ): void {
     this.currentStatus = status;
     this.remainingSeconds = remainingSeconds;
     if (activeGame !== undefined) this.activeGame = activeGame;
     if (currentUser !== undefined) this.currentUser = currentUser;
 
-    // Immediately trigger a heartbeat ping when state changes
-    this.sendHeartbeat();
+    // Immediately trigger a heartbeat ping when state changes (skip for silent per-tick sync)
+    if (immediate) {
+      this.sendHeartbeat();
+    }
   }
 
   private doConnect(): void {

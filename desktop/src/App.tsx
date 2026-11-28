@@ -12,8 +12,15 @@ function App() {
   const [appState, setAppState] = useState<AppState>('locked');
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [broadcastPopup, setBroadcastPopup] = useState<{ title: string; message: string } | null>(null);
+  const [liveNotice, setLiveNotice] = useState<string | null>(null);
   const [isAdminPinModalOpen, setIsAdminPinModalOpen] = useState(false);
   const [isSetupModalOpen, setIsSetupModalOpen] = useState(false);
+  const [configVersion, setConfigVersion] = useState(0);
+
+  const showLiveNotice = useCallback((msg: string) => {
+    setLiveNotice(msg);
+    setTimeout(() => setLiveNotice(null), 5000);
+  }, []);
 
   const handleLock = useCallback(async () => {
     console.log('[SENET] Session ended or locked -> Activating Kiosk Shield...');
@@ -84,6 +91,7 @@ function App() {
                 remainingSeconds: message.remaining_seconds,
                 isAdmin: Boolean(message.is_admin),
                 balanceKzt: message.balance,
+                isPaused: Boolean(message.is_paused),
               });
             }
             break;
@@ -91,6 +99,64 @@ function App() {
           case 'LOCK':
             handleLock();
             break;
+
+          case 'PAUSE':
+            setSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    isPaused: true,
+                    remainingSeconds:
+                      message.remaining_seconds !== undefined
+                        ? Number(message.remaining_seconds)
+                        : prev.remainingSeconds,
+                  }
+                : null,
+            );
+            showLiveNotice('⏸ Session paused by Club Administrator — your timer is frozen.');
+            break;
+
+          case 'RESUME':
+            setSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    isPaused: false,
+                    remainingSeconds:
+                      message.remaining_seconds !== undefined
+                        ? Number(message.remaining_seconds)
+                        : prev.remainingSeconds,
+                  }
+                : null,
+            );
+            showLiveNotice('▶ Session resumed! Good luck & have fun!');
+            break;
+
+          case 'BALANCE_UPDATE':
+            if (message.balance !== undefined) {
+              const newBal = Number(message.balance);
+              setSession((prev) => (prev ? { ...prev, balanceKzt: newBal } : null));
+              const added = Number(message.added_kzt || 0);
+              if (added > 0) {
+                showLiveNotice(
+                  `💰 Balance topped up +${added.toLocaleString()} ₸ (${String(message.method || 'CASHIER')})! New balance: ${newBal.toLocaleString()} ₸`,
+                );
+              } else {
+                showLiveNotice(`💳 Wallet balance updated: ${newBal.toLocaleString()} ₸`);
+              }
+            }
+            break;
+
+          case 'ORDER_UPDATE': {
+            const st = String(message.status || 'UPDATED');
+            const desc = String(message.description || 'Snack Bar Order');
+            showLiveNotice(
+              st === 'DELIVERED'
+                ? `🍔 Bar Order DELIVERED: ${desc}`
+                : `🍔 Bar Order ${st}: ${desc}`,
+            );
+            break;
+          }
 
           case 'REBOOT':
             console.log('[SENET Socket] REBOOT command received from Club Admin');
@@ -111,20 +177,25 @@ function App() {
 
           case 'EXTEND':
             if (message.remaining_seconds !== undefined) {
+              const nextRem = Number(message.remaining_seconds);
               setSession((prev) =>
                 prev
                   ? {
                       ...prev,
-                      remainingSeconds: message.remaining_seconds!,
+                      remainingSeconds: nextRem,
+                      balanceKzt:
+                        message.balance !== undefined ? Number(message.balance) : prev.balanceKzt,
                     }
                   : null,
               );
-              socketService.updateSessionTelemetry(
-                'ACTIVE',
-                message.remaining_seconds,
-                undefined,
-                undefined,
-              );
+              window.electronAPI?.updateHudState?.({
+                pcLabel: getAppConfig().pcLabel,
+                remainingSeconds: nextRem,
+              });
+              socketService.updateSessionTelemetry('ACTIVE', nextRem, undefined, undefined);
+              if (message.added_seconds) {
+                showLiveNotice(`⏱️ Session extended +${Math.round(Number(message.added_seconds) / 60)} min!`);
+              }
             }
             break;
         }
@@ -177,9 +248,11 @@ function App() {
     <div className="app-container">
       {appState === 'locked' && (
         <LockScreen
+          key={`lock-${configVersion}`}
           onUnlock={handleUnlock}
           onOpenAdmin={() => setAppState('admin')}
           onOpenAdminPin={() => setIsAdminPinModalOpen(true)}
+          onOpenSetup={() => setIsSetupModalOpen(true)}
         />
       )}
 
@@ -188,7 +261,35 @@ function App() {
       )}
 
       {appState === 'unlocked' && session && (
-        <Dashboard session={session} onSessionEnd={handleLock} />
+        <Dashboard
+          session={session}
+          onSessionEnd={handleLock}
+          onUpdateSession={(patch) => setSession((prev) => (prev ? { ...prev, ...patch } : prev))}
+        />
+      )}
+
+      {/* Live Push Notification Toast (Balance Top-Up, Pause, Order Delivery, Time Extension) */}
+      {liveNotice && (
+        <div
+          style={{
+            position: 'fixed',
+            top: '22px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            backgroundColor: 'rgba(8, 16, 36, 0.95)',
+            border: '1px solid #00f0ff',
+            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.6), 0 0 22px rgba(0, 240, 255, 0.35)',
+            color: '#f8fafc',
+            padding: '12px 22px',
+            borderRadius: '12px',
+            fontSize: '13px',
+            fontWeight: 700,
+            zIndex: 999998,
+            backdropFilter: 'blur(16px)',
+          }}
+        >
+          {liveNotice}
+        </div>
       )}
 
       {/* Instant Broadcast Popup Modal */}
@@ -269,6 +370,7 @@ function App() {
           onClose={() => setIsSetupModalOpen(false)}
           onSaved={() => {
             initAppConfig().then(() => {
+              setConfigVersion((v) => v + 1);
               socketService.reconnectWithConfig();
             });
           }}
