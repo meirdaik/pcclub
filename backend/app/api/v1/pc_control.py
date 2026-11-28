@@ -141,6 +141,11 @@ async def unlock_pc(
 
     is_admin_user = False
     if user is not None:
+        if user.is_blocked:
+            raise HTTPException(
+                status_code=403,
+                detail="Account is blocked. Please contact the club administrator.",
+            )
         if body.password and user.password_hash:  # noqa: SIM102
             if not verify_password(user.password_hash, body.password):
                 raise HTTPException(status_code=401, detail="Invalid username or password")
@@ -389,6 +394,11 @@ async def qr_unlock_pc(
     user = (await session.scalars(user_stmt)).first()
     if not user:
         raise HTTPException(status_code=404, detail=f"User account '{uname}' not found.")
+    if user.is_blocked:
+        raise HTTPException(
+            status_code=403,
+            detail="Account is blocked. Please contact the club administrator.",
+        )
 
     # Check reservation
     res = manager.get_reservation(pc_key) or (manager.get_reservation(str(pc.id)) if pc else None)

@@ -10,7 +10,7 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 
-from app.api.v1 import auth, bookings, clubs, me, payments, pc_control, pc_ws
+from app.api.v1 import auth, bookings, club_ops, clubs, me, payments, pc_control, pc_ws
 from app.api.v1.admin import auth as admin_auth
 from app.api.v1.admin import clubs as admin_clubs
 from app.core.config import Settings, get_settings
@@ -89,12 +89,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     v1.include_router(payments.router)
     v1.include_router(pc_control.router)
     v1.include_router(pc_control.admin_router)
+    v1.include_router(club_ops.pc_ops_router)
+    v1.include_router(club_ops.admin_ops_router)
     app.include_router(v1)
 
     # Also alias /api/pc and /api/admin for direct integration calls
     api_router = APIRouter(prefix="/api")
     api_router.include_router(pc_control.router)
     api_router.include_router(pc_control.admin_router)
+    api_router.include_router(club_ops.pc_ops_router)
+    api_router.include_router(club_ops.admin_ops_router)
     app.include_router(api_router)
 
     # WebSocket routes are mounted directly on the app (not behind /v1 prefix).
