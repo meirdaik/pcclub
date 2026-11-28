@@ -24,8 +24,10 @@ class Settings(BaseSettings):
     iin_encryption_key: str = ""  # Fernet key; empty = derived dev key
     mock_payment_webhook_secret: str = _DEV_SECRET
 
-    # --- PC kiosk WebSocket ---
+    # --- PC kiosk WebSocket & Admin security ---
     pc_auth_token: str = "dev-pc-token"
+    admin_api_key: str = ""
+    cashier_pin: str = "admin123"
 
     # --- auth ---
     access_token_ttl_minutes: int = 30
@@ -69,6 +71,14 @@ class Settings(BaseSettings):
                 weak.append("iin_encryption_key")
             if len(self.jwt_secret) < 32:
                 weak.append("jwt_secret (min 32 characters)")
+            if self.pc_auth_token in ("dev-pc-token", "pc-kiosk-secret-token") or len(
+                self.pc_auth_token
+            ) < 24:
+                weak.append("pc_auth_token (min 24 characters)")
+            if len(self.admin_api_key) < 24:
+                weak.append("admin_api_key (min 24 characters)")
+            if self.cashier_pin in ("admin123", "9999", "1234", ""):
+                weak.append("cashier_pin")
             if weak:
                 raise ValueError(f"production requires real secrets for: {', '.join(weak)}")
             if self.otp_fixed_code:

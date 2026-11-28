@@ -1,10 +1,11 @@
 """FastAPI application factory."""
 
+import hashlib
 import socket
-from pathlib import Path
-from typing import Any
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,6 +17,11 @@ from app.api.v1.admin import clubs as admin_clubs
 from app.core.config import Settings, get_settings
 from app.core.db import get_engine
 from app.core.errors import register_error_handlers
+from app.core.security_middleware import (
+    AdminTokenMiddleware,
+    SecurityHeadersMiddleware,
+    SlidingWindowRateLimitMiddleware,
+)
 
 
 def get_local_lan_ip() -> str:
@@ -68,8 +74,13 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title="PC Club API", version="0.1.0", lifespan=_lifespan)
+    app = FastAPI(title="PC Club Arena OS API", version="2.0.0", lifespan=_lifespan)
     register_error_handlers(app)
+
+    # Register security middlewares BEFORE CORS so CORS headers still attach to 401/429 responses
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(SlidingWindowRateLimitMiddleware, settings=settings)
+    app.add_middleware(AdminTokenMiddleware, settings=settings)
 
     cors_regex = _cors_origin_regex(settings)
     if cors_regex:
@@ -112,46 +123,89 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.api_route("/download/kiosk", methods=["GET", "HEAD"], tags=["download"])
-    @app.api_route("/download/client", methods=["GET", "HEAD"], tags=["download"])
-    @app.api_route("/download/kiosk.exe", methods=["GET", "HEAD"], tags=["download"])
-    async def download_kiosk_exe() -> FileResponse:
+    def _resolve_release_exe(
+        folder_name: str, primary_names: list[str]
+    ) -> Path | None:
         repo_root = Path(__file__).resolve().parent.parent.parent
-        candidates = [
-            repo_root / "desktop" / "release" / "PCClub-Gaming-Client.exe",
-            repo_root / "desktop" / "release" / "win-unpacked" / "PC Club Kiosk.exe",
-            repo_root / "desktop" / "release" / "PC Club Kiosk Setup.exe",
-        ]
-        release_dir = repo_root / "desktop" / "release"
+        release_dir = repo_root / folder_name / "release"
+        candidates = [release_dir / name for name in primary_names]
         if release_dir.exists():
             for p in release_dir.glob("*.exe"):
                 if p not in candidates:
                     candidates.append(p)
-
         for candidate in candidates:
             if candidate.exists() and candidate.is_file():
-                return FileResponse(
-                    path=str(candidate),
-                    filename="PCClub-Gaming-Client.exe",
-                    media_type="application/vnd.microsoft.portable-executable",
-                )
+                return candidate
+        return None
 
+    def _binary_meta(path: Path | None) -> tuple[str, str]:
+        if not path or not path.exists():
+            return ("Not packaged yet", "Build required")
+        size_mb = path.stat().st_size / (1024 * 1024)
+        digest = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return (f"{size_mb:.1f} MB", digest.hexdigest()[:16] + "...")
+
+    @app.api_route("/download/kiosk", methods=["GET", "HEAD"], tags=["download"])
+    @app.api_route("/download/client", methods=["GET", "HEAD"], tags=["download"])
+    @app.api_route("/download/kiosk.exe", methods=["GET", "HEAD"], tags=["download"])
+    async def download_kiosk_exe() -> FileResponse:
+        exe = _resolve_release_exe(
+            "desktop",
+            [
+                "PCClub-Gaming-Client.exe",
+                "win-unpacked/PC Club Kiosk.exe",
+                "PC Club Kiosk Setup.exe",
+            ],
+        )
+        if exe:
+            return FileResponse(
+                path=str(exe),
+                filename="PCClub-Gaming-Client.exe",
+                media_type="application/vnd.microsoft.portable-executable",
+            )
         raise HTTPException(
             status_code=404,
-            detail="Desktop client .exe not found. Packaging in progress or not generated yet.",
+            detail="Gaming Kiosk .exe not found. Run npm run dist:portable in desktop/.",
+        )
+
+    @app.api_route("/download/admin", methods=["GET", "HEAD"], tags=["download"])
+    @app.api_route("/download/admin.exe", methods=["GET", "HEAD"], tags=["download"])
+    async def download_admin_exe() -> FileResponse:
+        exe = _resolve_release_exe(
+            "admin-desktop",
+            ["PCClub-Admin-Control.exe", "win-unpacked/PC Club Admin Console.exe"],
+        )
+        if exe:
+            return FileResponse(
+                path=str(exe),
+                filename="PCClub-Admin-Control.exe",
+                media_type="application/vnd.microsoft.portable-executable",
+            )
+        raise HTTPException(
+            status_code=404,
+            detail="Admin Console .exe not found. Run npm run dist:portable in admin-desktop/.",
         )
 
     @app.get("/download", response_class=HTMLResponse, tags=["download"])
     async def download_page() -> str:
         lan_ip = get_local_lan_ip()
+        kiosk_exe = _resolve_release_exe("desktop", ["PCClub-Gaming-Client.exe"])
+        admin_exe = _resolve_release_exe("admin-desktop", ["PCClub-Admin-Control.exe"])
+        kiosk_size, kiosk_sha = _binary_meta(kiosk_exe)
+        admin_size, admin_sha = _binary_meta(admin_exe)
+        admin_shield = "Enforced (X-Admin-Token)" if settings.admin_api_key else "LAN Mode Active"
         return f"""<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>Download Gaming Station Kiosk</title>
+    <title>PC Club Arena OS v2.0 — Deployment Hub</title>
     <style>
+        * {{ box-sizing: border-box; }}
         body {{
-            background: #0a0e1a;
+            background: radial-gradient(circle at 50% 10%, #151c3d 0%, #060812 75%);
             color: #e2e8f0;
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             display: flex;
@@ -159,39 +213,77 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             justify-content: center;
             min-height: 100vh;
             margin: 0;
-            text-align: center;
+            padding: 28px;
+        }}
+        .hub {{
+            width: 920px;
+            max-width: 100%;
+            background: rgba(13, 18, 38, 0.88);
+            border: 1px solid rgba(0, 240, 255, 0.4);
+            border-radius: 20px;
+            padding: 36px;
+            box-shadow: 0 0 50px rgba(0, 240, 255, 0.16), 0 20px 60px rgba(0, 0, 0, 0.65);
+        }}
+        .top {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            padding-bottom: 20px;
+            margin-bottom: 24px;
+        }}
+        h1 {{ color: #00f0ff; margin: 0 0 4px 0; font-size: 24px; letter-spacing: 1px; }}
+        .sub {{ color: #94a3b8; font-size: 13px; }}
+        .pill {{
+            background: rgba(0, 255, 136, 0.14);
+            border: 1px solid rgba(0, 255, 136, 0.4);
+            color: #00ff88;
+            font-size: 12px;
+            font-weight: 700;
+            padding: 6px 12px;
+            border-radius: 20px;
+        }}
+        .grid {{
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 18px;
         }}
         .card {{
-            background: #111827;
-            border: 1px solid #00f0ff;
-            border-radius: 16px;
-            padding: 40px;
-            max-width: 500px;
-            box-shadow: 0 0 30px rgba(0, 240, 255, 0.2);
+            background: rgba(7, 9, 19, 0.72);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 14px;
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
         }}
-        h1 {{ color: #00f0ff; margin-bottom: 8px; font-size: 26px; }}
-        h2 {{ color: #ffffff; font-size: 18px; margin-top: 0; font-weight: normal; }}
-        p {{ color: #94a3b8; font-size: 14px; margin-bottom: 24px; }}
+        .card h2 {{ margin: 0; font-size: 18px; color: #fff; }}
+        .meta {{ font-size: 12px; color: #94a3b8; line-height: 1.6; }}
         .btn {{
             display: inline-block;
-            background: linear-gradient(135deg, #00f0ff 0%, #0077ff 100%);
+            text-align: center;
+            background: linear-gradient(135deg, #00f0ff 0%, #7c3aed 100%);
             color: #050710;
-            font-weight: bold;
+            font-weight: 800;
             text-decoration: none;
-            padding: 16px 32px;
-            border-radius: 8px;
-            font-size: 16px;
-            box-shadow: 0 4px 15px rgba(0, 240, 255, 0.4);
+            padding: 13px 20px;
+            border-radius: 9px;
+            font-size: 14px;
+            margin-top: auto;
         }}
-        .btn:hover {{
-            box-shadow: 0 0 25px rgba(0, 240, 255, 0.8);
+        .btn.admin {{
+            background: linear-gradient(135deg, #00ff88 0%, #00b4d8 100%);
         }}
-        .info {{
-            margin-top: 24px;
+        .sec-bar {{
+            margin-top: 22px;
+            padding: 14px 18px;
+            border-radius: 12px;
+            background: rgba(0, 240, 255, 0.06);
+            border: 1px solid rgba(0, 240, 255, 0.2);
             font-size: 12px;
-            color: #64748b;
-            border-top: 1px solid #1e293b;
-            padding-top: 16px;
+            color: #cbd5e1;
             line-height: 1.6;
         }}
         code {{
@@ -203,16 +295,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     </style>
 </head>
 <body>
-    <div class="card">
-        <h1>🎮 CYBER ARENA CLUB</h1>
-        <h2>Gaming Station Kiosk Client</h2>
-        <p>Pre-configured for Club Server at <b>{lan_ip}:8000</b> (PC #2)</p>
-        <a href="/download/kiosk" class="btn">⬇️ Download PCClub-Gaming-Client.exe</a>
-        <div class="info">
-            <b>Technician Instructions:</b><br>
-            1. Download and run <code>PCClub-Gaming-Client.exe</code> on the second PC.<br>
-            2. Press <code>Ctrl+Shift+S</code> anytime inside the kiosk to open Connection Settings.<br>
-            3. Press <code>Ctrl+Shift+A</code> to access the Admin Maintenance PIN Modal (<code>admin123</code> / <code>9999</code>).
+    <div class="hub">
+        <div class="top">
+            <div>
+                <h1>🛡️ CYBER ARENA CLUB — ARENA OS v2.0</h1>
+                <div class="sub">
+                    Unified LAN Deployment Portal • Server <code>{lan_ip}:8000</code>
+                </div>
+            </div>
+            <div class="pill">🔒 Security Headers + Rate Limiter Active</div>
+        </div>
+        <div class="grid">
+            <div class="card">
+                <h2>🎮 Gaming Station Kiosk Shell</h2>
+                <div class="meta">
+                    Install on every player PC. Kiosk Hardware Lockdown,
+                    Dynamic Anti-Replay QR Login, Self-Service Kaspi QR Top-Up,
+                    Promo Vouchers, Loyalty Tiers &amp; Tournaments.<br><br>
+                    <b>Size:</b> {kiosk_size} &nbsp;•&nbsp;
+                    <b>SHA-256:</b> <code>{kiosk_sha}</code>
+                </div>
+                <a href="/download/kiosk" class="btn">⬇️ Download PCClub-Gaming-Client.exe</a>
+            </div>
+            <div class="card">
+                <h2>🖥️ Admin &amp; Cashier Command Console</h2>
+                <div class="meta">
+                    Install on the reception cashier desk. Live Arena Floor Map,
+                    Promos &amp; Loyalty CRM, Bar POS Inventory, Esports Brackets,
+                    KZ 22:00 Curfew Shield &amp; Cashier Desk Lock.<br><br>
+                    <b>Size:</b> {admin_size} &nbsp;•&nbsp;
+                    <b>SHA-256:</b> <code>{admin_sha}</code>
+                </div>
+                <a href="/download/admin" class="btn admin">⬇️ Download PCClub-Admin-Control.exe</a>
+            </div>
+        </div>
+        <div class="sec-bar">
+            <b>Technician Deployment Checklist:</b>
+            1. Configure <code>config.json</code> next to each portable <code>.exe</code>
+            with Server IP <code>{lan_ip}:8000</code> and unique station ID
+            (or press <code>Ctrl+Shift+S</code> on a gaming station).<br>
+            2. Admin Authentication Shield: <code>{admin_shield}</code> •
+            Technician PIN unlock via <code>Ctrl+Shift+A</code>
+            (verified securely in main process / backend with brute-force lockout).
         </div>
     </div>
 </body>
@@ -230,7 +354,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "server_url": f"http://{lan_ip}:8000",
             "ws_url": f"ws://{lan_ip}:8000",
             "local_url": "http://127.0.0.1:8000",
-            "version": "1.0.0",
+            "version": "2.0.0",
         }
 
     return app

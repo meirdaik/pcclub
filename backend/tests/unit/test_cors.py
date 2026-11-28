@@ -55,7 +55,14 @@ async def test_dev_rejects_other_origins(origin: str) -> None:
 @pytest.mark.parametrize("environment", ["test", "prod"])
 async def test_cors_is_off_outside_dev_by_default(environment: str) -> None:
     secrets = (
-        {"jwt_secret": "x" * 48, "iin_hash_pepper": "y" * 48, "iin_encryption_key": "z" * 44}
+        {
+            "jwt_secret": "x" * 48,
+            "iin_hash_pepper": "y" * 48,
+            "iin_encryption_key": "z" * 44,
+            "pc_auth_token": "p" * 32,
+            "admin_api_key": "a" * 32,
+            "cashier_pin": "S3cureP!n#2026",
+        }
         if environment == "prod"
         else {}
     )

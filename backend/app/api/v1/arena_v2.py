@@ -1,5 +1,6 @@
 """Phase 2 Arena APIs: Promos, Loyalty, Bar Inventory, Kaspi QR, Curfew, Tournaments, Audit."""
 
+import hmac
 import logging
 import secrets
 import uuid
@@ -13,6 +14,7 @@ from sqlalchemy import func, or_, select
 
 from app.api.deps import SessionDep, SettingsDep
 from app.api.v1.pc_ws import _resolve_pc
+from app.core.security import verify_password
 from app.domain.age_rule import can_play_at, is_minor_at
 from app.domain.loyalty import (
     advance_bracket_winner,
@@ -136,6 +138,10 @@ class TournamentRegisterRequest(BaseModel):
 class AdvanceMatchRequest(BaseModel):
     match_id: str
     winner: str
+
+
+class VerifyPinRequest(BaseModel):
+    pin: str = Field(..., min_length=1, max_length=128)
 
 
 # ------------------------------------------------------------------
@@ -1189,4 +1195,59 @@ async def bulk_lock_all_pcs(
         "closed_sessions": len(active_sessions),
         "dispatched": dispatched,
         "detail": f"All stations locked ({len(active_sessions)} sessions closed).",
+    }
+
+
+@admin_v2_router.post("/verify-pin")
+async def verify_cashier_pin(
+    body: VerifyPinRequest,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> dict[str, Any]:
+    """Verify Technician / Cashier Desk PIN against configured pin or active admin accounts."""
+    pin = body.pin.strip()
+    authorized = False
+    if settings.cashier_pin and hmac.compare_digest(pin, settings.cashier_pin):
+        authorized = True
+    else:
+        admins = (
+            await session.scalars(
+                select(User).where(User.role == "admin", User.is_blocked == False)  # noqa: E712
+            )
+        ).all()
+        for adm in admins:
+            if adm.password_hash and verify_password(adm.password_hash, pin):
+                authorized = True
+                break
+
+    if not authorized:
+        await record_audit(
+            session, "CASHIER_PIN_FAILED", "Cashier Desk", "Rejected PIN verification attempt"
+        )
+        await session.commit()
+        raise HTTPException(status_code=401, detail="Invalid Cashier / Technician PIN.")
+
+    await record_audit(
+        session, "CASHIER_DESK_UNLOCK", "Cashier Desk", "Verified Technician/Cashier PIN"
+    )
+    await session.commit()
+    return {"ok": True, "role": "admin", "detail": "Authorized"}
+
+
+@public_v2_router.get("/system/security-status")
+async def get_security_status(
+    session: SessionDep,
+    settings: SettingsDep,
+) -> dict[str, Any]:
+    """Return live backend security posture and audit telemetry count."""
+    audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
+    return {
+        "environment": settings.environment,
+        "version": "2.0.0",
+        "security_headers": True,
+        "rate_limiter": settings.environment != "test",
+        "admin_token_enforced": bool(settings.admin_api_key),
+        "ws_strict_token": settings.environment == "prod",
+        "curfew_shield": True,
+        "audit_events_count": int(audit_count),
     }

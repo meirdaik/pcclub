@@ -1,5 +1,6 @@
 """WebSocket endpoint for PC kiosk clients."""
 
+import hmac
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -91,11 +92,16 @@ async def pc_websocket(
     except WebSocketDisconnect, Exception:
         return
 
-    if (
-        not isinstance(auth_msg, dict)
-        or auth_msg.get("type") != "auth"
-        or auth_msg.get("token") not in (settings.pc_auth_token, "dev-pc-token", "pc-kiosk-secret-token")
-    ):
+    token = auth_msg.get("token") if isinstance(auth_msg, dict) else None
+    allowed_tokens = (
+        [settings.pc_auth_token]
+        if settings.environment == "prod"
+        else [settings.pc_auth_token, "dev-pc-token", "pc-kiosk-secret-token"]
+    )
+    token_valid = isinstance(token, str) and any(
+        hmac.compare_digest(token, allowed) for allowed in allowed_tokens if allowed
+    )
+    if not isinstance(auth_msg, dict) or auth_msg.get("type") != "auth" or not token_valid:
         logger.warning("PC %s: auth failed", pc_key)
         await ws.close(code=4001, reason="auth_failed")
         return
@@ -217,7 +223,10 @@ async def pc_websocket(
             msg_type = data.get("type")
             if msg_type == "heartbeat":
                 manager.update_telemetry(pc_key, data)
-                hb_ack: dict[str, Any] = {"type": "heartbeat_ack", "timestamp": data.get("timestamp")}
+                hb_ack: dict[str, Any] = {
+                    "type": "heartbeat_ack",
+                    "timestamp": data.get("timestamp"),
+                }
                 if data.get("status") == "LOCKED":
                     hb_ack["qr_token"] = manager.get_or_issue_qr_token(pc_key)
                     res = manager.get_reservation(pc_key)
