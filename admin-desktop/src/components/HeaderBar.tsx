@@ -1,5 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Megaphone, ShoppingBag, Receipt, RefreshCw, Settings } from 'lucide-react';
+import {
+  Megaphone,
+  ShoppingBag,
+  Receipt,
+  RefreshCw,
+  Settings,
+  Users,
+  Tag,
+  BarChart3,
+  LayoutGrid,
+  Map,
+} from 'lucide-react';
 import { ClubPc } from '../types';
 import { getAdminConfig } from '../services/config';
 
@@ -12,8 +23,14 @@ interface HeaderBarProps {
   onOpenBroadcast: () => void;
   onOpenOrders: () => void;
   onOpenShift: () => void;
+  onOpenPlayers: () => void;
+  onOpenTariffs: () => void;
+  onOpenAnalytics: () => void;
   alertCount: number;
   pendingOrdersCount?: number;
+  activeShiftRevenue?: number;
+  viewMode: 'grid' | 'map';
+  setViewMode: (m: 'grid' | 'map') => void;
   filterZone: string;
   setFilterZone: (z: string) => void;
   filterStatus: string;
@@ -31,8 +48,14 @@ export default function HeaderBar({
   onOpenBroadcast,
   onOpenOrders,
   onOpenShift,
+  onOpenPlayers,
+  onOpenTariffs,
+  onOpenAnalytics,
   alertCount,
   pendingOrdersCount = 0,
+  activeShiftRevenue = 0,
+  viewMode,
+  setViewMode,
   filterZone,
   setFilterZone,
   filterStatus,
@@ -63,9 +86,7 @@ export default function HeaderBar({
         const res = await fetch(`${config.serverUrl}/api/system/info`);
         if (res.ok) {
           const data = await res.json();
-          if (data.server_ip) {
-            setDetectedLanIp(data.server_ip);
-          }
+          if (data.server_ip) setDetectedLanIp(data.server_ip);
         }
       } catch {}
     };
@@ -73,14 +94,15 @@ export default function HeaderBar({
   }, [isConnected, config.serverUrl]);
 
   const total = pcs.length;
-  const busyCount = pcs.filter((p) => p.status === 'BUSY').length;
+  const busyCount = pcs.filter((p) => p.status === 'BUSY' || p.status === 'PAUSED' || (p.status === 'ALERT' && (p.remaining_seconds || 0) > 0)).length;
   const freeCount = pcs.filter((p) => p.status === 'FREE').length;
+  const reservedCount = pcs.filter((p) => p.status === 'RESERVED').length;
   const offlineCount = pcs.filter((p) => p.status === 'OFFLINE').length;
   const occupancyRate = total > 0 ? Math.round((busyCount / total) * 100) : 0;
 
   return (
     <header style={styles.header}>
-      {/* Top Brand Bar */}
+      {/* Top Brand & Command Bar */}
       <div style={styles.topRow}>
         <div style={styles.brandGroup}>
           <div style={styles.logoBadge}>
@@ -89,7 +111,7 @@ export default function HeaderBar({
               <h1 style={styles.title} className="font-orbitron">
                 {config.clubName}
               </h1>
-              <span style={styles.subTitle}>ADMIN & CASHIER DISPATCH CONSOLE</span>
+              <span style={styles.subTitle}>ESPORTS ARENA OS • CASHIER COMMAND</span>
             </div>
           </div>
 
@@ -107,38 +129,38 @@ export default function HeaderBar({
             />
             <span style={styles.serverText}>
               {isConnected
-                ? `📡 Club Server LAN: ${detectedLanIp || config.serverIp}:${config.serverPort} (Enter on PCs & Mobile)`
-                : '● Server Disconnected (Click to configure IP)'}
+                ? `LAN ${detectedLanIp || config.serverIp}:${config.serverPort}`
+                : 'Disconnected (Click to setup)'}
             </span>
           </div>
+
+          <button
+            onClick={onOpenShift}
+            style={styles.revenuePill}
+            title="Active Shift Cash Desk Revenue — Click for Z-Report"
+          >
+            💵 Shift: <strong className="font-orbitron" style={{ color: '#00ff88' }}>{activeShiftRevenue.toLocaleString()} ₸</strong>
+          </button>
         </div>
 
         {/* Right Utility Group */}
         <div style={styles.rightGroup}>
           {alertCount > 0 && (
-            <button
-              onClick={onOpenAlerts}
-              className="cyber-button alert-pulse"
-              style={styles.alertNotificationBtn}
-            >
-              🔔 {alertCount} STATION ALERT{alertCount > 1 ? 'S' : ''}
+            <button onClick={onOpenAlerts} className="cyber-button alert-pulse" style={styles.alertNotificationBtn}>
+              🔔 {alertCount} ALERT{alertCount > 1 ? 'S' : ''}
             </button>
           )}
 
-          <div style={styles.clockBox}>
-            <div style={styles.clockTime} className="font-orbitron">
-              {clock}
-            </div>
-            <div style={styles.clockDate}>{dateStr}</div>
-          </div>
+          <button onClick={onOpenPlayers} className="cyber-button secondary" style={styles.toolBtn} title="Players CRM & Balance Top-Up">
+            <Users size={13} /> Players
+          </button>
 
-          <button
-            onClick={onOpenBroadcast}
-            className="cyber-button secondary"
-            style={styles.toolBtn}
-            title="Send on-screen broadcast popup to stations"
-          >
-            <Megaphone size={13} style={{ marginRight: 5 }} /> Broadcast
+          <button onClick={onOpenTariffs} className="cyber-button secondary" style={styles.toolBtn} title="Manage Tariffs & Time Packages">
+            <Tag size={13} /> Tariffs
+          </button>
+
+          <button onClick={onOpenAnalytics} className="cyber-button secondary" style={styles.toolBtn} title="Live Analytics & Shift History">
+            <BarChart3 size={13} /> Analytics
           </button>
 
           <button
@@ -152,35 +174,31 @@ export default function HeaderBar({
             }}
             title="Snack Bar Orders"
           >
-            <ShoppingBag size={13} style={{ marginRight: 5 }} /> Bar Orders {pendingOrdersCount > 0 ? `(${pendingOrdersCount})` : ''}
+            <ShoppingBag size={13} /> Bar {pendingOrdersCount > 0 ? `(${pendingOrdersCount})` : ''}
           </button>
 
-          <button
-            onClick={onOpenShift}
-            className="cyber-button secondary"
-            style={styles.toolBtn}
-            title="Cashier Shift & Fiscal Z-Report"
-          >
-            <Receipt size={13} style={{ marginRight: 5 }} /> Shift / Z-Report
+          <button onClick={onOpenBroadcast} className="cyber-button secondary" style={styles.toolBtn} title="Broadcast Popup to PCs">
+            <Megaphone size={13} /> Broadcast
           </button>
 
-          <button
-            onClick={onRefresh}
-            className="cyber-button secondary"
-            style={styles.toolBtn}
-            title="Force refresh stations"
-          >
-            <RefreshCw size={13} style={{ marginRight: 5 }} /> Sync
+          <button onClick={onOpenShift} className="cyber-button secondary" style={styles.toolBtn} title="Cashier Shift & Z-Report">
+            <Receipt size={13} /> Shift
           </button>
 
-          <button
-            onClick={onOpenSettings}
-            className="cyber-button secondary"
-            style={styles.toolBtn}
-            title="Configure Server IP & Club Settings"
-          >
-            <Settings size={13} style={{ marginRight: 5 }} /> Server
+          <button onClick={onRefresh} className="cyber-button secondary" style={styles.iconOnlyBtn} title="Force refresh">
+            <RefreshCw size={14} />
           </button>
+
+          <button onClick={onOpenSettings} className="cyber-button secondary" style={styles.iconOnlyBtn} title="Server Settings">
+            <Settings size={14} />
+          </button>
+
+          <div style={styles.clockBox}>
+            <div style={styles.clockTime} className="font-orbitron">
+              {clock}
+            </div>
+            <div style={styles.clockDate}>{dateStr}</div>
+          </div>
         </div>
       </div>
 
@@ -191,24 +209,28 @@ export default function HeaderBar({
           <span style={styles.kpiValue} className="font-orbitron">{total}</span>
         </div>
         <div style={styles.kpiCard}>
-          <span style={{ ...styles.kpiLabel, color: 'var(--status-free)' }}>FREE (READY)</span>
+          <span style={{ ...styles.kpiLabel, color: 'var(--status-free)' }}>READY (FREE)</span>
           <span style={{ ...styles.kpiValue, color: 'var(--status-free)' }} className="font-orbitron">{freeCount}</span>
         </div>
         <div style={styles.kpiCard}>
-          <span style={{ ...styles.kpiLabel, color: 'var(--status-busy)' }}>OCCUPIED (BUSY)</span>
+          <span style={{ ...styles.kpiLabel, color: 'var(--status-busy)' }}>ACTIVE / BUSY</span>
           <span style={{ ...styles.kpiValue, color: 'var(--status-busy)' }} className="font-orbitron">{busyCount}</span>
         </div>
         <div style={styles.kpiCard}>
-          <span style={{ ...styles.kpiLabel, color: 'var(--status-alert)' }}>CALL ADMIN / ORDERS</span>
+          <span style={{ ...styles.kpiLabel, color: '#ff9f1c' }}>RESERVED</span>
+          <span style={{ ...styles.kpiValue, color: '#ff9f1c' }} className="font-orbitron">{reservedCount}</span>
+        </div>
+        <div style={styles.kpiCard}>
+          <span style={{ ...styles.kpiLabel, color: 'var(--status-alert)' }}>ALERTS</span>
           <span style={{ ...styles.kpiValue, color: 'var(--status-alert)' }} className="font-orbitron">{alertCount}</span>
         </div>
         <div style={styles.kpiCard}>
           <span style={{ ...styles.kpiLabel, color: 'var(--status-offline)' }}>OFFLINE</span>
           <span style={{ ...styles.kpiValue, color: 'var(--status-offline)' }} className="font-orbitron">{offlineCount}</span>
         </div>
-        <div style={{ ...styles.kpiCard, flex: 1.2 }}>
+        <div style={{ ...styles.kpiCard, flex: 1.3 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-            <span style={styles.kpiLabel}>CLUB OCCUPANCY</span>
+            <span style={styles.kpiLabel}>ARENA OCCUPANCY</span>
             <span style={{ fontSize: '13px', fontWeight: 'bold', color: 'var(--border-neon)' }}>{occupancyRate}%</span>
           </div>
           <div style={styles.occupancyTrack}>
@@ -223,31 +245,61 @@ export default function HeaderBar({
         </div>
       </div>
 
-      {/* Filter and Search Bar */}
+      {/* Filter, View Switcher & Search Bar */}
       <div style={styles.filterRow}>
-        <div style={styles.zoneTabs}>
-          {['ALL', 'STANDARD', 'VIP'].map((z) => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          {/* Grid / Floor Map Switcher */}
+          <div style={styles.viewToggle}>
             <button
-              key={z}
-              onClick={() => setFilterZone(z)}
-              className="cyber-button"
+              onClick={() => setViewMode('grid')}
               style={{
-                ...styles.filterPill,
-                backgroundColor: filterZone === z ? 'var(--border-neon)' : 'rgba(30, 38, 72, 0.4)',
-                color: filterZone === z ? '#070913' : 'var(--text-muted)',
-                borderColor: filterZone === z ? 'var(--border-neon)' : '#2a3560',
+                ...styles.viewBtn,
+                backgroundColor: viewMode === 'grid' ? 'rgba(0, 240, 255, 0.2)' : 'transparent',
+                color: viewMode === 'grid' ? '#00f0ff' : '#94a3b8',
               }}
+              title="Card Grid View"
             >
-              {z === 'ALL' ? 'ALL ZONES' : `${z} ZONE`}
+              <LayoutGrid size={13} /> Grid
             </button>
-          ))}
+            <button
+              onClick={() => setViewMode('map')}
+              style={{
+                ...styles.viewBtn,
+                backgroundColor: viewMode === 'map' ? 'rgba(157, 78, 221, 0.25)' : 'transparent',
+                color: viewMode === 'map' ? '#e0aaff' : '#94a3b8',
+              }}
+              title="Interactive Club Floor Plan"
+            >
+              <Map size={13} /> Floor Map
+            </button>
+          </div>
+
+          <div style={styles.zoneTabs}>
+            {['ALL', 'STANDARD', 'VIP'].map((z) => (
+              <button
+                key={z}
+                onClick={() => setFilterZone(z)}
+                className="cyber-button"
+                style={{
+                  ...styles.filterPill,
+                  backgroundColor: filterZone === z ? 'var(--border-neon)' : 'rgba(30, 38, 72, 0.4)',
+                  color: filterZone === z ? '#070913' : 'var(--text-muted)',
+                  borderColor: filterZone === z ? 'var(--border-neon)' : '#2a3560',
+                }}
+              >
+                {z === 'ALL' ? 'ALL ZONES' : `${z}`}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div style={styles.statusTabs}>
           {[
-            { id: 'ALL', label: 'All Status' },
+            { id: 'ALL', label: 'All' },
             { id: 'FREE', label: '🟢 Free' },
             { id: 'BUSY', label: '🔴 Busy' },
+            { id: 'PAUSED', label: '⏸ Paused' },
+            { id: 'RESERVED', label: '📅 Reserved' },
             { id: 'ALERT', label: '⚠️ Alerts' },
             { id: 'OFFLINE', label: '⚪ Offline' },
           ].map((st) => (
@@ -271,7 +323,7 @@ export default function HeaderBar({
           <input
             type="text"
             className="cyber-input"
-            placeholder="🔍 Search PC or Gamer..."
+            placeholder="🔍 Search PC, gamer, game..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             style={styles.searchInput}
@@ -291,175 +343,99 @@ const styles: Record<string, React.CSSProperties> = {
   header: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '14px',
-    padding: '16px 24px',
+    gap: '12px',
+    padding: '14px 22px',
     backgroundColor: '#0a0e22',
     borderBottom: '1px solid var(--border-subtle)',
     boxShadow: '0 4px 20px rgba(0, 0, 0, 0.5)',
   },
-  topRow: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: '16px',
-    flexWrap: 'wrap',
-  },
-  brandGroup: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '20px',
-  },
-  logoBadge: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '12px',
-  },
-  logoIcon: {
-    fontSize: '28px',
-  },
-  title: {
-    fontSize: '20px',
-    fontWeight: 900,
-    color: '#00f0ff',
-    letterSpacing: '1px',
-    margin: 0,
-  },
-  subTitle: {
-    fontSize: '11px',
-    color: 'var(--text-muted)',
-    letterSpacing: '1.5px',
-    fontWeight: 'bold',
-  },
+  topRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
+  brandGroup: { display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' },
+  logoBadge: { display: 'flex', alignItems: 'center', gap: '10px' },
+  logoIcon: { fontSize: '26px' },
+  title: { fontSize: '18px', fontWeight: 900, color: '#00f0ff', letterSpacing: '1px', margin: 0 },
+  subTitle: { fontSize: '10px', color: 'var(--text-muted)', letterSpacing: '1.2px', fontWeight: 'bold' },
   serverBadge: {
     display: 'flex',
     alignItems: 'center',
-    gap: '8px',
-    padding: '6px 12px',
+    gap: '7px',
+    padding: '5px 11px',
     backgroundColor: 'rgba(7, 9, 19, 0.8)',
     borderRadius: '20px',
     border: '1px solid var(--border-subtle)',
   },
-  dot: {
-    width: '8px',
-    height: '8px',
-    borderRadius: '50%',
-  },
-  serverText: {
-    fontSize: '12px',
+  revenuePill: {
+    padding: '5px 12px',
+    borderRadius: '20px',
+    backgroundColor: 'rgba(0, 255, 136, 0.08)',
+    border: '1px solid rgba(0, 255, 136, 0.3)',
     color: '#cbd5e1',
-    fontWeight: 600,
+    fontSize: '12px',
+    cursor: 'pointer',
   },
-  rightGroup: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '12px',
-  },
+  dot: { width: '8px', height: '8px', borderRadius: '50%' },
+  serverText: { fontSize: '11px', color: '#cbd5e1', fontWeight: 600 },
+  rightGroup: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
   alertNotificationBtn: {
-    padding: '8px 16px',
+    padding: '7px 12px',
     background: 'rgba(255, 234, 0, 0.2)',
     borderColor: '#ffea00',
     color: '#ffea00',
     fontWeight: 'bold',
-  },
-  clockBox: {
-    textAlign: 'right',
-    padding: '4px 12px',
-    borderRight: '1px solid var(--border-subtle)',
-  },
-  clockTime: {
-    fontSize: '18px',
-    fontWeight: 900,
-    color: '#fff',
-  },
-  clockDate: {
     fontSize: '11px',
-    color: 'var(--text-muted)',
   },
-  toolBtn: {
-    padding: '8px 14px',
-  },
-  kpiStrip: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
-    gap: '12px',
-  },
+  clockBox: { textAlign: 'right', paddingLeft: '10px', borderLeft: '1px solid var(--border-subtle)' },
+  clockTime: { fontSize: '16px', fontWeight: 900, color: '#fff' },
+  clockDate: { fontSize: '10px', color: 'var(--text-muted)' },
+  toolBtn: { padding: '7px 11px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '5px' },
+  iconOnlyBtn: { padding: '7px 9px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' },
+  kpiStrip: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))', gap: '10px' },
   kpiCard: {
-    backgroundColor: 'rgba(13, 18, 38, 0.6)',
+    backgroundColor: 'rgba(13, 18, 38, 0.65)',
     border: '1px solid var(--border-subtle)',
     borderRadius: '8px',
-    padding: '10px 14px',
+    padding: '8px 12px',
     display: 'flex',
     flexDirection: 'column',
     justifyContent: 'center',
   },
-  kpiLabel: {
-    fontSize: '10px',
-    letterSpacing: '1px',
-    color: 'var(--text-muted)',
-    fontWeight: 'bold',
-    marginBottom: '2px',
-  },
-  kpiValue: {
-    fontSize: '22px',
-    fontWeight: 900,
-    color: '#fff',
-  },
-  occupancyTrack: {
-    width: '100%',
-    height: '8px',
+  kpiLabel: { fontSize: '9px', letterSpacing: '1px', color: 'var(--text-muted)', fontWeight: 'bold', marginBottom: '2px' },
+  kpiValue: { fontSize: '20px', fontWeight: 900, color: '#fff' },
+  occupancyTrack: { width: '100%', height: '7px', backgroundColor: '#070913', borderRadius: '4px', overflow: 'hidden' },
+  occupancyBar: { height: '100%', borderRadius: '4px', transition: 'width 0.4s ease-in-out' },
+  filterRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
+  viewToggle: {
+    display: 'flex',
     backgroundColor: '#070913',
-    borderRadius: '4px',
-    overflow: 'hidden',
-  },
-  occupancyBar: {
-    height: '100%',
-    borderRadius: '4px',
-    transition: 'width 0.4s ease-in-out',
-  },
-  filterRow: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: '16px',
-    flexWrap: 'wrap',
-  },
-  zoneTabs: {
-    display: 'flex',
-    gap: '6px',
-  },
-  filterPill: {
-    padding: '6px 14px',
-    fontSize: '11px',
-  },
-  statusTabs: {
-    display: 'flex',
-    gap: '4px',
-    backgroundColor: '#070913',
-    padding: '4px',
     borderRadius: '8px',
     border: '1px solid var(--border-subtle)',
+    padding: '3px',
+    gap: '3px',
   },
-  statusPill: {
-    padding: '5px 12px',
-    fontSize: '11px',
-    border: '1px solid transparent',
-  },
-  searchBox: {
-    position: 'relative',
-    display: 'flex',
+  viewBtn: {
+    display: 'inline-flex',
     alignItems: 'center',
-  },
-  searchInput: {
-    width: '240px',
-    paddingRight: '28px',
-  },
-  clearSearchBtn: {
-    position: 'absolute',
-    right: '8px',
-    background: 'none',
+    gap: '5px',
+    padding: '5px 10px',
+    borderRadius: '6px',
     border: 'none',
-    color: '#8892b0',
+    fontSize: '11px',
+    fontWeight: 700,
     cursor: 'pointer',
-    fontSize: '12px',
   },
+  zoneTabs: { display: 'flex', gap: '6px' },
+  filterPill: { padding: '5px 12px', fontSize: '11px' },
+  statusTabs: {
+    display: 'flex',
+    gap: '3px',
+    backgroundColor: '#070913',
+    padding: '3px',
+    borderRadius: '8px',
+    border: '1px solid var(--border-subtle)',
+    flexWrap: 'wrap',
+  },
+  statusPill: { padding: '5px 10px', fontSize: '11px', border: '1px solid transparent' },
+  searchBox: { position: 'relative', display: 'flex', alignItems: 'center' },
+  searchInput: { width: '210px', paddingRight: '26px' },
+  clearSearchBtn: { position: 'absolute', right: '8px', background: 'none', border: 'none', color: '#8892b0', cursor: 'pointer', fontSize: '12px' },
 };

@@ -1,4 +1,4 @@
-import { ClubPc, Tariff } from '../types';
+import { CashierShift, ClubAnalytics, ClubPc, ClubUser, Tariff, UserTransaction } from '../types';
 import { getAdminConfig } from './config';
 
 class AdminApiClient {
@@ -74,7 +74,13 @@ class AdminApiClient {
     }
   }
 
-  async unlockPc(pcId: string, username: string, remainingSeconds: number, isVip = false): Promise<boolean> {
+  async unlockPc(
+    pcId: string,
+    username: string,
+    remainingSeconds: number,
+    isVip = false,
+    opts?: { tariffId?: string; chargeBalance?: boolean; paymentMethod?: string },
+  ): Promise<{ ok: boolean; detail?: string }> {
     const urls = [
       `${this.baseUrl}/api/pc/${encodeURIComponent(pcId)}/unlock`,
       `${this.baseUrl}/v1/pc/${encodeURIComponent(pcId)}/unlock`,
@@ -88,14 +94,69 @@ class AdminApiClient {
             username,
             remaining_seconds: remainingSeconds,
             is_vip: isVip,
+            tariff_id: opts?.tariffId || undefined,
+            charge_balance: Boolean(opts?.chargeBalance),
+            payment_method: opts?.paymentMethod || 'CASH',
           }),
         });
-        if (res.ok) return true;
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) return { ok: true, detail: data.detail };
+        const msg = data?.error?.message || data?.detail || `HTTP ${res.status}`;
+        return { ok: false, detail: msg };
       } catch {
         // try fallback
       }
     }
-    return false;
+    return { ok: false, detail: 'Network error unlocking station' };
+  }
+
+  async pausePc(pcId: string): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/pc/${encodeURIComponent(pcId)}/pause`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, detail: data?.detail || data?.error?.message };
+    } catch {
+      return { ok: false, detail: 'Network error pausing session' };
+    }
+  }
+
+  async resumePc(pcId: string): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/pc/${encodeURIComponent(pcId)}/resume`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, detail: data?.detail || data?.error?.message };
+    } catch {
+      return { ok: false, detail: 'Network error resuming session' };
+    }
+  }
+
+  async reservePc(pcId: string, username: string, durationMinutes = 30): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/pc/${encodeURIComponent(pcId)}/reserve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, duration_minutes: durationMinutes }),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, detail: data?.detail || data?.error?.message };
+    } catch {
+      return { ok: false, detail: 'Network error placing reservation' };
+    }
+  }
+
+  async cancelReservePc(pcId: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/pc/${encodeURIComponent(pcId)}/reserve`, {
+        method: 'DELETE',
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 
   async lockPc(pcId: string): Promise<boolean> {
@@ -363,6 +424,139 @@ class AdminApiClient {
     });
     if (!res.ok) throw new Error('Failed to close shift');
     return res.json();
+  }
+
+  async fetchShifts(): Promise<CashierShift[]> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/shifts`);
+      if (!res.ok) return [];
+      return res.json();
+    } catch {
+      return [];
+    }
+  }
+
+  async fetchAnalytics(): Promise<ClubAnalytics | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/analytics`);
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchUsers(q?: string): Promise<ClubUser[]> {
+    try {
+      const qs = q && q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+      const res = await fetch(`${this.baseUrl}/api/admin/users${qs}`);
+      if (!res.ok) return [];
+      return res.json();
+    } catch {
+      return [];
+    }
+  }
+
+  async createUser(payload: {
+    username: string;
+    phone: string;
+    password: string;
+    first_name?: string;
+    last_name?: string;
+    initial_balance_kzt: number;
+    payment_method: string;
+  }): Promise<{ ok: boolean; user?: ClubUser; detail?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) return { ok: true, user: data.user };
+      return { ok: false, detail: data?.error?.message || data?.detail || 'Registration failed' };
+    } catch {
+      return { ok: false, detail: 'Network error creating user' };
+    }
+  }
+
+  async topupUser(
+    userId: string,
+    amountKzt: number,
+    method: string,
+    note?: string,
+  ): Promise<{ ok: boolean; balance_kzt?: number; detail?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/users/${encodeURIComponent(userId)}/topup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount_kzt: amountKzt, method, note: note || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) return { ok: true, balance_kzt: data?.data?.balance_kzt, detail: data?.detail };
+      return { ok: false, detail: data?.error?.message || data?.detail || 'Top-up failed' };
+    } catch {
+      return { ok: false, detail: 'Network error during top-up' };
+    }
+  }
+
+  async fetchUserTransactions(userId: string): Promise<UserTransaction[]> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/users/${encodeURIComponent(userId)}/transactions`);
+      if (!res.ok) return [];
+      return res.json();
+    } catch {
+      return [];
+    }
+  }
+
+  async blockUser(userId: string, isBlocked: boolean): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/users/${encodeURIComponent(userId)}/block`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_blocked: isBlocked }),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, detail: data?.detail || data?.error?.message };
+    } catch {
+      return { ok: false, detail: 'Network error updating user status' };
+    }
+  }
+
+  async createTariff(payload: {
+    name: string;
+    zone: string;
+    duration_minutes: number;
+    price_kzt: number;
+  }): Promise<Tariff | null> {
+    const res = await fetch(`${this.baseUrl}/api/admin/tariffs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async updateTariff(
+    tariffId: string,
+    payload: Partial<{ name: string; zone: string; duration_minutes: number; price_kzt: number; is_active: boolean }>,
+  ): Promise<Tariff | null> {
+    const res = await fetch(`${this.baseUrl}/api/admin/tariffs/${encodeURIComponent(tariffId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async deleteTariff(tariffId: string): Promise<boolean> {
+    const res = await fetch(`${this.baseUrl}/api/admin/tariffs/${encodeURIComponent(tariffId)}`, {
+      method: 'DELETE',
+    });
+    return res.ok;
   }
 }
 

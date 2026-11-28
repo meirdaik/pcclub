@@ -1,4 +1,4 @@
-export type PcStatus = 'FREE' | 'BUSY' | 'ALERT' | 'OFFLINE' | 'RESERVED';
+export type PcStatus = 'FREE' | 'BUSY' | 'PAUSED' | 'ALERT' | 'OFFLINE' | 'RESERVED';
 
 export interface PcHardwareSpecs {
   cpu?: string;
@@ -36,6 +36,7 @@ export interface ClubPc {
   remaining_seconds: number;
   current_game: string | null;
   alert: string | null;
+  is_paused?: boolean;
   specs?: PcHardwareSpecs;
   cpu_usage?: number;
   memory_usage?: number;
@@ -108,6 +109,57 @@ export interface AdminAlert {
   message: string;
   timestamp: number;
   type: 'help' | 'order' | 'warning';
+}
+
+export interface ClubUser {
+  id: string;
+  username: string;
+  phone: string;
+  email?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  balance_kzt: number;
+  role: string;
+  is_blocked: boolean;
+  identity_status?: string;
+  active_pc?: string | null;
+  total_sessions: number;
+  created_at?: string | null;
+}
+
+export interface UserTransaction {
+  id: string;
+  username?: string;
+  amount_kzt: number;
+  type: string;
+  description: string;
+  status?: string;
+  created_at?: string | null;
+}
+
+export interface ClubAnalytics {
+  active_shift: CashierShift | null;
+  totals: {
+    all_time_revenue_kzt: number;
+    session_revenue_kzt: number;
+    order_revenue_kzt: number;
+    deposits_total_kzt: number;
+    total_sessions: number;
+    total_users: number;
+    pending_orders: number;
+    delivered_orders: number;
+  };
+  occupancy: {
+    total_pcs: number;
+    active_sessions: number;
+    occupancy_pct: number;
+    counts: Record<string, number>;
+    zones: Record<string, { total: number; busy: number; free: number; offline: number }>;
+  };
+  top_games: Array<{ name: string; active_players: number }>;
+  top_snacks: Array<{ name: string; quantity: number; revenue_kzt: number }>;
+  top_players: Array<{ id: string; username: string; balance_kzt: number }>;
+  recent_transactions: UserTransaction[];
 }
 
 export interface AdminElectronAPI {
