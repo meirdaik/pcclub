@@ -123,8 +123,8 @@ async def pause_pc_session(
         await session.commit()
 
     payload = {"remaining_seconds": rem_sec}
-    await manager.send_command(pc_id, "PAUSE", payload)
-    if pc:
+    sent = await manager.send_command(pc_id, "PAUSE", payload)
+    if not sent and pc:
         await manager.send_command(str(pc.id), "PAUSE", payload)
 
     pause_telem = {"status": "PAUSED", "is_paused": True, "remaining_seconds": rem_sec}
@@ -176,8 +176,8 @@ async def resume_pc_session(
         await session.commit()
 
     payload = {"remaining_seconds": rem_sec}
-    await manager.send_command(pc_id, "RESUME", payload)
-    if pc:
+    sent = await manager.send_command(pc_id, "RESUME", payload)
+    if not sent and pc:
         await manager.send_command(str(pc.id), "RESUME", payload)
 
     resume_telem = {"status": "BUSY", "is_paused": False, "remaining_seconds": rem_sec}
@@ -222,8 +222,8 @@ async def reserve_pc_station(
         "starts_at": starts_iso,
         "ends_at": ends_iso,
     }
-    await manager.send_command(pc_id, "RESERVATION_UPDATE", ws_payload)
-    if pc:
+    sent = await manager.send_command(pc_id, "RESERVATION_UPDATE", ws_payload)
+    if not sent and pc:
         await manager.send_command(str(pc.id), "RESERVATION_UPDATE", ws_payload)
 
     return {
@@ -250,8 +250,8 @@ async def cancel_pc_reservation(
         manager.clear_reservation(str(pc.id))
 
     ws_payload = {"type": "reservation_update", "is_reserved": False}
-    await manager.send_command(pc_id, "RESERVATION_UPDATE", ws_payload)
-    if pc:
+    sent = await manager.send_command(pc_id, "RESERVATION_UPDATE", ws_payload)
+    if not sent and pc:
         await manager.send_command(str(pc.id), "RESERVATION_UPDATE", ws_payload)
 
     return {"ok": True, "detail": f"Reservation cleared for {pc_id}"}
