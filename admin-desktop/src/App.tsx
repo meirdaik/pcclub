@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { ClubPc, MinorCurfewStatus, Tariff } from './types';
+import { ClubPc, MinorCurfewStatus, SecurityStatus, Tariff } from './types';
 import { initAdminConfig, getAdminConfig } from './services/config';
 import { api } from './services/api';
 import HeaderBar from './components/HeaderBar';
@@ -16,6 +16,8 @@ import AnalyticsModal from './components/AnalyticsModal';
 import PromosModal from './components/PromosModal';
 import InventoryModal from './components/InventoryModal';
 import TournamentsModal from './components/TournamentsModal';
+import CyberParallaxBg from './components/CyberParallaxBg';
+import CashierLockOverlay from './components/CashierLockOverlay';
 import ToastContainer, { ToastItem } from './components/ToastContainer';
 
 export default function App() {
@@ -24,7 +26,9 @@ export default function App() {
   const [pendingOrdersCount, setPendingOrdersCount] = useState<number>(0);
   const [lowStockCount, setLowStockCount] = useState<number>(0);
   const [curfewStatus, setCurfewStatus] = useState<MinorCurfewStatus | null>(null);
+  const [securityStatus, setSecurityStatus] = useState<SecurityStatus | null>(null);
   const [activeShiftRevenue, setActiveShiftRevenue] = useState<number>(0);
+  const [isDeskLocked, setIsDeskLocked] = useState<boolean>(false);
   const [isConnected, setIsConnected] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -84,13 +88,14 @@ export default function App() {
 
   const loadData = useCallback(async () => {
     try {
-      const [pcList, tariffList, ordersList, shiftData, barList, curfewData] = await Promise.all([
+      const [pcList, tariffList, ordersList, shiftData, barList, curfewData, secData] = await Promise.all([
         api.fetchPcs(),
         api.fetchTariffs().catch(() => []),
         api.fetchOrders().catch(() => []),
         api.fetchShiftCurrent().catch(() => null),
         api.fetchBarProducts().catch(() => []),
         api.fetchCurfewStatus().catch(() => null),
+        api.fetchSecurityStatus().catch(() => null),
       ]);
       setPcs(pcList);
       if (tariffList.length > 0) setTariffs(tariffList);
@@ -102,6 +107,7 @@ export default function App() {
         setLowStockCount(barList.filter((p) => p.low_stock).length);
       }
       if (curfewData) setCurfewStatus(curfewData);
+      if (secData) setSecurityStatus(secData);
       if (shiftData && typeof shiftData.total_revenue_kzt === 'number') {
         setActiveShiftRevenue(shiftData.total_revenue_kzt);
       }
@@ -136,6 +142,11 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        setIsDeskLocked(true);
+        return;
+      }
       if (e.key === 'Escape') {
         setSelectedPc(null);
         setIsAlertsOpen(false);
@@ -343,6 +354,7 @@ export default function App() {
 
   return (
     <div style={styles.appContainer}>
+      <CyberParallaxBg />
       <HeaderBar
         pcs={pcs}
         isConnected={isConnected}
@@ -358,6 +370,8 @@ export default function App() {
         onOpenPromos={() => setIsPromosOpen(true)}
         onOpenInventory={() => setIsInventoryOpen(true)}
         onOpenTournaments={() => setIsTournamentsOpen(true)}
+        onLockDesk={() => setIsDeskLocked(true)}
+        securityStatus={securityStatus}
         alertCount={alertPcs.length}
         pendingOrdersCount={pendingOrdersCount}
         lowStockCount={lowStockCount}
@@ -524,14 +538,29 @@ export default function App() {
 
       {isTournamentsOpen && <TournamentsModal onClose={() => setIsTournamentsOpen(false)} onNotify={notify} />}
 
+      {isDeskLocked && (
+        <CashierLockOverlay
+          onUnlock={() => {
+            setIsDeskLocked(false);
+            notify('success', 'Cashier Desk Console unlocked');
+          }}
+        />
+      )}
+
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  appContainer: { display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'var(--bg-dark)' },
-  mainGridArea: { flex: 1, overflowY: 'auto', padding: '22px' },
+  appContainer: {
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100vh',
+    backgroundColor: 'var(--bg-dark)',
+    position: 'relative',
+  },
+  mainGridArea: { flex: 1, overflowY: 'auto', padding: '22px', position: 'relative', zIndex: 1 },
   grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '18px' },
   loadingState: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '60vh' },
   emptyFilterNotice: {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Play, Pause, Plus, Lock, Settings, Zap, X } from 'lucide-react';
 import { ClubPc } from '../types';
 
@@ -26,6 +26,33 @@ export default function PcCard({
   onClearAlert,
 }: PcCardProps) {
   const [secondsRemaining, setSecondsRemaining] = useState<number>(pc.remaining_seconds || 0);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const glareRef = useRef<HTMLDivElement>(null);
+
+  const handleCardMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!cardRef.current) return;
+    const rect = cardRef.current.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const rx = ((y - rect.height / 2) / (rect.height / 2)) * -4;
+    const ry = ((x - rect.width / 2) / (rect.width / 2)) * 4;
+    cardRef.current.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-2px)`;
+    if (glareRef.current) {
+      const px = ((x / Math.max(1, rect.width)) * 100).toFixed(1);
+      const py = ((y / Math.max(1, rect.height)) * 100).toFixed(1);
+      glareRef.current.style.opacity = '1';
+      glareRef.current.style.background = `radial-gradient(circle at ${px}% ${py}%, rgba(0, 240, 255, 0.14) 0%, transparent 58%)`;
+    }
+  };
+
+  const handleCardMouseLeave = () => {
+    if (cardRef.current) {
+      cardRef.current.style.transform = 'perspective(900px) rotateX(0deg) rotateY(0deg) translateY(0px)';
+    }
+    if (glareRef.current) {
+      glareRef.current.style.opacity = '0';
+    }
+  };
 
   // Sync with backend updates
   useEffect(() => {
@@ -85,9 +112,14 @@ export default function PcCard({
 
   return (
     <div
-      className={`glass-panel ${isAlert ? 'alert-pulse' : ''}`}
+      ref={cardRef}
+      onMouseMove={handleCardMouseMove}
+      onMouseLeave={handleCardMouseLeave}
+      className={`glass-panel holo-sheen ${isAlert ? 'alert-pulse' : ''}`}
       style={{
         ...styles.card,
+        position: 'relative',
+        willChange: 'transform',
         borderColor: isAlert
           ? '#ffea00'
           : isPaused
@@ -108,6 +140,27 @@ export default function PcCard({
           : 'none',
       }}
     >
+      {/* Dynamic 3D Specular Glare Overlay */}
+      <div
+        ref={glareRef}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          pointerEvents: 'none',
+          opacity: 0,
+          transition: 'opacity 0.22s ease',
+          zIndex: 0,
+        }}
+      />
+      {/* Neon Top Status Energy Bar */}
+      <div
+        style={{
+          height: '2px',
+          width: '100%',
+          background: `linear-gradient(90deg, transparent, ${statusColor}, transparent)`,
+          boxShadow: `0 0 10px ${statusColor}`,
+        }}
+      />
       {/* Top Header Row */}
       <div style={styles.cardHeader}>
         <div style={styles.stationTitleGroup}>

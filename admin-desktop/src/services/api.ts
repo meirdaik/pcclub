@@ -7,6 +7,7 @@ import {
   ClubUser,
   MinorCurfewStatus,
   PromoCodeItem,
+  SecurityStatus,
   Tariff,
   TournamentItem,
   UserTransaction,
@@ -16,6 +17,15 @@ import { getAdminConfig } from './config';
 class AdminApiClient {
   private get baseUrl(): string {
     return getAdminConfig().serverUrl;
+  }
+
+  private authHeaders(extra?: Record<string, string>): Record<string, string> {
+    const token = getAdminConfig().authToken;
+    return {
+      Accept: 'application/json',
+      ...(token ? { 'X-Admin-Token': token } : {}),
+      ...extra,
+    };
   }
 
   async testConnection(testUrl?: string): Promise<boolean> {
@@ -56,7 +66,7 @@ class AdminApiClient {
   async fetchPcs(): Promise<ClubPc[]> {
     const res = await fetch(`${this.baseUrl}/api/admin/pcs`, {
       method: 'GET',
-      headers: { 'Accept': 'application/json' },
+      headers: this.authHeaders(),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to fetch PCs`);
     return res.json();
@@ -374,7 +384,7 @@ class AdminApiClient {
   async fetchChat(pcId?: string): Promise<any[]> {
     try {
       const url = pcId ? `${this.baseUrl}/api/pc/${encodeURIComponent(pcId)}/chat` : `${this.baseUrl}/api/admin/chat`;
-      const res = await fetch(url);
+      const res = await fetch(url, { headers: this.authHeaders() });
       if (!res.ok) return [];
       return res.json();
     } catch {
@@ -386,7 +396,7 @@ class AdminApiClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/pc/${encodeURIComponent(pcId)}/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ message, sender }),
       });
       return res.ok;
@@ -397,7 +407,7 @@ class AdminApiClient {
 
   async fetchOrders(): Promise<any[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/admin/orders`);
+      const res = await fetch(`${this.baseUrl}/api/admin/orders`, { headers: this.authHeaders() });
       if (!res.ok) return [];
       return res.json();
     } catch {
@@ -409,7 +419,7 @@ class AdminApiClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/admin/orders/${encodeURIComponent(orderId)}/status`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ status }),
       });
       return res.ok;
@@ -420,7 +430,7 @@ class AdminApiClient {
 
   async fetchShiftCurrent(): Promise<any> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/admin/shift/current`);
+      const res = await fetch(`${this.baseUrl}/api/admin/shift/current`, { headers: this.authHeaders() });
       if (!res.ok) return null;
       return res.json();
     } catch {
@@ -431,7 +441,7 @@ class AdminApiClient {
   async closeShift(cashierName?: string, notes?: string): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/admin/shift/close`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ cashier_name: cashierName, notes }),
     });
     if (!res.ok) throw new Error('Failed to close shift');
@@ -440,7 +450,7 @@ class AdminApiClient {
 
   async fetchShifts(): Promise<CashierShift[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/admin/shifts`);
+      const res = await fetch(`${this.baseUrl}/api/admin/shifts`, { headers: this.authHeaders() });
       if (!res.ok) return [];
       return res.json();
     } catch {
@@ -450,7 +460,7 @@ class AdminApiClient {
 
   async fetchAnalytics(): Promise<ClubAnalytics | null> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/admin/analytics`);
+      const res = await fetch(`${this.baseUrl}/api/admin/analytics`, { headers: this.authHeaders() });
       if (!res.ok) return null;
       return res.json();
     } catch {
@@ -461,7 +471,7 @@ class AdminApiClient {
   async fetchUsers(q?: string): Promise<ClubUser[]> {
     try {
       const qs = q && q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
-      const res = await fetch(`${this.baseUrl}/api/admin/users${qs}`);
+      const res = await fetch(`${this.baseUrl}/api/admin/users${qs}`, { headers: this.authHeaders() });
       if (!res.ok) return [];
       return res.json();
     } catch {
@@ -482,7 +492,7 @@ class AdminApiClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/admin/users`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
@@ -502,7 +512,7 @@ class AdminApiClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/admin/users/${encodeURIComponent(userId)}/topup`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ amount_kzt: amountKzt, method, note: note || undefined }),
       });
       const data = await res.json().catch(() => ({}));
@@ -515,7 +525,9 @@ class AdminApiClient {
 
   async fetchUserTransactions(userId: string): Promise<UserTransaction[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/admin/users/${encodeURIComponent(userId)}/transactions`);
+      const res = await fetch(`${this.baseUrl}/api/admin/users/${encodeURIComponent(userId)}/transactions`, {
+        headers: this.authHeaders(),
+      });
       if (!res.ok) return [];
       return res.json();
     } catch {
@@ -527,7 +539,7 @@ class AdminApiClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/admin/users/${encodeURIComponent(userId)}/block`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ is_blocked: isBlocked }),
       });
       const data = await res.json().catch(() => ({}));
@@ -545,7 +557,7 @@ class AdminApiClient {
   }): Promise<Tariff | null> {
     const res = await fetch(`${this.baseUrl}/api/admin/tariffs`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
     });
     if (!res.ok) return null;
@@ -558,7 +570,7 @@ class AdminApiClient {
   ): Promise<Tariff | null> {
     const res = await fetch(`${this.baseUrl}/api/admin/tariffs/${encodeURIComponent(tariffId)}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
     });
     if (!res.ok) return null;
@@ -568,6 +580,7 @@ class AdminApiClient {
   async deleteTariff(tariffId: string): Promise<boolean> {
     const res = await fetch(`${this.baseUrl}/api/admin/tariffs/${encodeURIComponent(tariffId)}`, {
       method: 'DELETE',
+      headers: this.authHeaders(),
     });
     return res.ok;
   }
@@ -576,7 +589,7 @@ class AdminApiClient {
 
   async fetchPromos(): Promise<PromoCodeItem[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/admin/promos`);
+      const res = await fetch(`${this.baseUrl}/api/admin/promos`, { headers: this.authHeaders() });
       return res.ok ? res.json() : [];
     } catch {
       return [];
@@ -592,7 +605,7 @@ class AdminApiClient {
   }): Promise<{ ok: boolean; detail?: string }> {
     const res = await fetch(`${this.baseUrl}/api/admin/promos`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
@@ -602,13 +615,14 @@ class AdminApiClient {
   async deactivatePromo(promoId: string): Promise<boolean> {
     const res = await fetch(`${this.baseUrl}/api/admin/promos/${encodeURIComponent(promoId)}`, {
       method: 'DELETE',
+      headers: this.authHeaders(),
     });
     return res.ok;
   }
 
   async fetchBarProducts(): Promise<BarProductItem[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/admin/bar/products`);
+      const res = await fetch(`${this.baseUrl}/api/admin/bar/products`, { headers: this.authHeaders() });
       return res.ok ? res.json() : [];
     } catch {
       return [];
@@ -626,7 +640,7 @@ class AdminApiClient {
   }): Promise<{ ok: boolean; detail?: string }> {
     const res = await fetch(`${this.baseUrl}/api/admin/bar/products`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
@@ -636,7 +650,7 @@ class AdminApiClient {
   async restockBarProduct(productId: string, deltaQty: number): Promise<{ ok: boolean; stock_qty?: number; detail?: string }> {
     const res = await fetch(`${this.baseUrl}/api/admin/bar/products/${encodeURIComponent(productId)}/restock`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ delta_qty: deltaQty }),
     });
     const data = await res.json().catch(() => ({}));
@@ -646,7 +660,7 @@ class AdminApiClient {
   async updateBarProduct(productId: string, payload: Partial<BarProductItem>): Promise<boolean> {
     const res = await fetch(`${this.baseUrl}/api/admin/bar/products/${encodeURIComponent(productId)}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
     });
     return res.ok;
@@ -654,7 +668,7 @@ class AdminApiClient {
 
   async fetchCurfewStatus(): Promise<MinorCurfewStatus | null> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/admin/compliance/minors`);
+      const res = await fetch(`${this.baseUrl}/api/admin/compliance/minors`, { headers: this.authHeaders() });
       return res.ok ? res.json() : null;
     } catch {
       return null;
@@ -662,7 +676,10 @@ class AdminApiClient {
   }
 
   async enforceCurfew(): Promise<{ ok: boolean; detail?: string }> {
-    const res = await fetch(`${this.baseUrl}/api/admin/compliance/enforce-curfew`, { method: 'POST' });
+    const res = await fetch(`${this.baseUrl}/api/admin/compliance/enforce-curfew`, {
+      method: 'POST',
+      headers: this.authHeaders(),
+    });
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, detail: data?.detail };
   }
@@ -670,7 +687,7 @@ class AdminApiClient {
   async updateUserBirthDate(userId: string, birthDate: string | null): Promise<boolean> {
     const res = await fetch(`${this.baseUrl}/api/admin/users/${encodeURIComponent(userId)}/birth-date`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ birth_date: birthDate || null }),
     });
     return res.ok;
@@ -678,7 +695,7 @@ class AdminApiClient {
 
   async fetchTournaments(): Promise<TournamentItem[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/tournaments`);
+      const res = await fetch(`${this.baseUrl}/api/tournaments`, { headers: this.authHeaders() });
       return res.ok ? res.json() : [];
     } catch {
       return [];
@@ -695,7 +712,7 @@ class AdminApiClient {
   }): Promise<boolean> {
     const res = await fetch(`${this.baseUrl}/api/admin/tournaments`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
     });
     return res.ok;
@@ -708,7 +725,7 @@ class AdminApiClient {
   ): Promise<{ ok: boolean; detail?: string }> {
     const res = await fetch(`${this.baseUrl}/api/tournaments/${encodeURIComponent(tournamentId)}/register`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ team_name: teamName, captain_username: captainUsername }),
     });
     const data = await res.json().catch(() => ({}));
@@ -718,6 +735,7 @@ class AdminApiClient {
   async startTournament(tournamentId: string): Promise<{ ok: boolean; detail?: string }> {
     const res = await fetch(`${this.baseUrl}/api/admin/tournaments/${encodeURIComponent(tournamentId)}/start`, {
       method: 'POST',
+      headers: this.authHeaders(),
     });
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, detail: data?.detail || data?.error?.message };
@@ -730,7 +748,7 @@ class AdminApiClient {
   ): Promise<{ ok: boolean; champion?: string | null; detail?: string }> {
     const res = await fetch(`${this.baseUrl}/api/admin/tournaments/${encodeURIComponent(tournamentId)}/advance`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ match_id: matchId, winner }),
     });
     const data = await res.json().catch(() => ({}));
@@ -740,27 +758,59 @@ class AdminApiClient {
   async deleteTournament(tournamentId: string): Promise<boolean> {
     const res = await fetch(`${this.baseUrl}/api/admin/tournaments/${encodeURIComponent(tournamentId)}`, {
       method: 'DELETE',
+      headers: this.authHeaders(),
     });
     return res.ok;
   }
 
   async fetchAuditLogs(): Promise<AuditLogItem[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/admin/audit-logs`);
+      const res = await fetch(`${this.baseUrl}/api/admin/audit-logs`, { headers: this.authHeaders() });
       return res.ok ? res.json() : [];
     } catch {
       return [];
     }
   }
 
+  async verifyCashierPin(pin: string): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/verify-pin`, {
+        method: 'POST',
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, detail: data?.detail || data?.error?.message };
+    } catch {
+      return { ok: false, detail: 'Unable to reach Club Server to verify Cashier PIN.' };
+    }
+  }
+
+  async fetchSecurityStatus(): Promise<SecurityStatus | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/system/security-status`, {
+        headers: this.authHeaders(),
+      });
+      return res.ok ? res.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
   async bulkWakeOffline(): Promise<{ ok: boolean; detail?: string }> {
-    const res = await fetch(`${this.baseUrl}/api/admin/bulk/wake-offline`, { method: 'POST' });
+    const res = await fetch(`${this.baseUrl}/api/admin/bulk/wake-offline`, {
+      method: 'POST',
+      headers: this.authHeaders(),
+    });
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, detail: data?.detail };
   }
 
   async bulkLockAll(): Promise<{ ok: boolean; detail?: string }> {
-    const res = await fetch(`${this.baseUrl}/api/admin/bulk/lock-all`, { method: 'POST' });
+    const res = await fetch(`${this.baseUrl}/api/admin/bulk/lock-all`, {
+      method: 'POST',
+      headers: this.authHeaders(),
+    });
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, detail: data?.detail };
   }

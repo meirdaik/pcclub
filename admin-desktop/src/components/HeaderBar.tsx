@@ -14,8 +14,10 @@ import {
   Package,
   Trophy,
   ShieldAlert,
+  ShieldCheck,
+  Lock,
 } from 'lucide-react';
-import { ClubPc } from '../types';
+import { ClubPc, SecurityStatus } from '../types';
 import { getAdminConfig } from '../services/config';
 
 interface HeaderBarProps {
@@ -33,6 +35,8 @@ interface HeaderBarProps {
   onOpenPromos: () => void;
   onOpenInventory: () => void;
   onOpenTournaments: () => void;
+  onLockDesk: () => void;
+  securityStatus?: SecurityStatus | null;
   alertCount: number;
   pendingOrdersCount?: number;
   lowStockCount?: number;
@@ -64,6 +68,8 @@ export default function HeaderBar({
   onOpenPromos,
   onOpenInventory,
   onOpenTournaments,
+  onLockDesk,
+  securityStatus,
   alertCount,
   pendingOrdersCount = 0,
   lowStockCount = 0,
@@ -162,6 +168,24 @@ export default function HeaderBar({
             onClick={onOpenAnalytics}
             style={{
               ...styles.revenuePill,
+              backgroundColor: 'rgba(0, 240, 255, 0.09)',
+              borderColor: 'rgba(0, 240, 255, 0.35)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+            }}
+            title={`Arena OS v${securityStatus?.version || '2.0.0'} • Headers + Rate Limiter + Audit (${securityStatus?.audit_events_count ?? 0} events)`}
+          >
+            <ShieldCheck size={13} color="#00f0ff" />
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#00f0ff' }}>
+              SECURED v{securityStatus?.version || '2.0.0'}
+            </span>
+          </button>
+
+          <button
+            onClick={onOpenAnalytics}
+            style={{
+              ...styles.revenuePill,
               backgroundColor: curfewActive ? 'rgba(255, 0, 85, 0.14)' : 'rgba(245, 158, 11, 0.08)',
               borderColor: curfewActive ? 'rgba(255, 0, 85, 0.45)' : 'rgba(245, 158, 11, 0.3)',
               display: 'inline-flex',
@@ -246,6 +270,15 @@ export default function HeaderBar({
 
           <button onClick={onOpenSettings} className="cyber-button secondary" style={styles.iconOnlyBtn} title="Server Settings">
             <Settings size={14} />
+          </button>
+
+          <button
+            onClick={onLockDesk}
+            className="cyber-button danger"
+            style={styles.toolBtn}
+            title="Lock Cashier Console (Ctrl+L)"
+          >
+            <Lock size={13} /> Lock
           </button>
 
           <div style={styles.clockBox}>
@@ -400,9 +433,12 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     gap: '12px',
     padding: '14px 22px',
-    backgroundColor: '#0a0e22',
+    backgroundColor: 'rgba(10, 14, 34, 0.88)',
+    backdropFilter: 'blur(16px)',
     borderBottom: '1px solid var(--border-subtle)',
     boxShadow: '0 4px 20px rgba(0, 0, 0, 0.5)',
+    position: 'relative',
+    zIndex: 2,
   },
   topRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
   brandGroup: { display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' },

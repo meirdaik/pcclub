@@ -2,6 +2,24 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 
+process.on('uncaughtException', (err) => {
+  try {
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
+    fs.appendFileSync(path.join(logDir, 'admin-crash.log'), `[${new Date().toISOString()}] UncaughtException: ${err?.stack || err}\n`);
+  } catch {}
+  console.error('[Admin Crash Guard] Handled uncaught exception:', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  try {
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
+    fs.appendFileSync(path.join(logDir, 'admin-crash.log'), `[${new Date().toISOString()}] UnhandledRejection: ${reason}\n`);
+  } catch {}
+  console.error('[Admin Crash Guard] Handled unhandled rejection:', reason);
+});
+
 interface AdminConfig {
   serverIp: string;
   serverPort: number;
@@ -105,6 +123,18 @@ function createWindow(): void {
     });
   }
 
+  if (app.isPackaged) {
+    mainWindow.webContents.on('devtools-opened', () => {
+      mainWindow?.webContents.closeDevTools();
+    });
+    mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+      if (!targetUrl.startsWith('file://')) {
+        event.preventDefault();
+        console.warn('[Admin Guard] Blocked external navigation:', targetUrl);
+      }
+    });
+  }
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -143,8 +173,16 @@ ipcMain.on('close-window', () => {
 });
 
 ipcMain.handle('open-external', async (_event, url: string) => {
-  await shell.openExternal(url);
-  return { success: true };
+  try {
+    const parsed = new URL(String(url || ''));
+    if (!['https:', 'http:'].includes(parsed.protocol)) {
+      return { success: false, error: `Blocked disallowed protocol: ${parsed.protocol}` };
+    }
+    await shell.openExternal(parsed.toString());
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: String(err) };
+  }
 });
 
 app.whenReady().then(() => {

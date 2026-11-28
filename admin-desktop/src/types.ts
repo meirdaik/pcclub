@@ -237,6 +237,17 @@ export interface AuditLogItem {
   created_at?: string | null;
 }
 
+export interface SecurityStatus {
+  environment: string;
+  version: string;
+  security_headers: boolean;
+  rate_limiter: boolean;
+  admin_token_enforced: boolean;
+  ws_strict_token: boolean;
+  curfew_shield: boolean;
+  audit_events_count: number;
+}
+
 export interface AdminElectronAPI {
   getConfig: () => Promise<AdminConfig>;
   saveConfig: (config: Partial<AdminConfig>) => Promise<{ success: boolean; error?: string }>;
