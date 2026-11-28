@@ -34,8 +34,8 @@ def get_local_lan_ip() -> str:
 # Dev default: this machine and private LAN addresses (kiosk PCs and phones on the club network),
 # plain http only. Anything else needs CORS_ALLOW_ORIGIN_REGEX.
 _LAN_CORS_ORIGIN_REGEX = (
-    r"^http://(localhost|127\.0\.0\.1|0\.0\.0\.0|"
-    r"192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$"
+    r"^(null|http://(localhost|127\.0\.0\.1|0\.0\.0\.0|"
+    r"192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?)$"
 )
 
 
@@ -71,13 +71,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="PC Club API", version="0.1.0", lifespan=_lifespan)
     register_error_handlers(app)
 
-    # Dev and LAN default: allow all origins so local LAN PCs, Electron Kiosks, and Expo apps connect cleanly
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    cors_regex = _cors_origin_regex(settings)
+    if cors_regex:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origin_regex=cors_regex,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
     v1 = APIRouter(prefix="/v1")
     for module in (auth, me, clubs, bookings, admin_auth, admin_clubs):

@@ -130,6 +130,14 @@ class PcSessionManager:
                     self._telemetry[target_id]["remaining_seconds"] = data.get(
                         "remaining_seconds", 0
                     )
+            elif action == "PAUSE":
+                if target_id in self._telemetry:
+                    self._telemetry[target_id]["status"] = "PAUSED"
+                    self._telemetry[target_id]["is_paused"] = True
+            elif action == "RESUME":
+                if target_id in self._telemetry:
+                    self._telemetry[target_id]["status"] = "BUSY"
+                    self._telemetry[target_id]["is_paused"] = False
 
             return True
         except Exception:
@@ -181,6 +189,8 @@ class PcSessionManager:
             existing["current_user"] = data["current_user"]
         if "alert" in data:
             existing["alert"] = data["alert"]
+        if "is_paused" in data:
+            existing["is_paused"] = bool(data["is_paused"])
         for key in (
             "cpu_usage",
             "memory_usage",

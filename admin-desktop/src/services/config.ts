@@ -1,9 +1,14 @@
 import { AdminConfig } from '../types';
 
+const initialHost =
+  typeof window !== 'undefined' && window.location.hostname && window.location.hostname !== 'localhost'
+    ? window.location.hostname
+    : '127.0.0.1';
+
 let cachedConfig: AdminConfig = {
-  serverIp: '127.0.0.1',
+  serverIp: initialHost,
   serverPort: 8000,
-  serverUrl: 'http://127.0.0.1:8000',
+  serverUrl: `http://${initialHost}:8000`,
   clubName: 'CYBER ARENA CLUB',
   cashierName: 'Operator',
   authToken: 'dev-pc-token',
@@ -24,11 +29,24 @@ export async function initAdminConfig(): Promise<AdminConfig> {
         return cachedConfig;
       }
     } catch (err) {
-      console.warn('[AdminConfig] IPC getConfig failed, checking URL params:', err);
+      console.warn('[AdminConfig] IPC getConfig failed, checking localStorage/URL params:', err);
     }
   }
 
-  // 2. Try URL search params
+  // 2. Restore saved browser settings
+  try {
+    const saved = localStorage.getItem('pcclub_admin_config');
+    if (saved) {
+      const parsed = JSON.parse(saved) as Partial<AdminConfig>;
+      cachedConfig = {
+        ...cachedConfig,
+        ...parsed,
+        serverUrl: `http://${parsed.serverIp || cachedConfig.serverIp}:${parsed.serverPort || cachedConfig.serverPort}`,
+      };
+    }
+  } catch {}
+
+  // 3. Try URL search params (highest priority in browser mode)
   const params = new URLSearchParams(window.location.search);
   const sIp = params.get('server_ip');
   const sPort = params.get('server_port');
@@ -60,6 +78,10 @@ export async function updateAdminConfig(newPartial: Partial<AdminConfig>): Promi
     ...newPartial,
     serverUrl: `http://${newPartial.serverIp || cachedConfig.serverIp}:${newPartial.serverPort || cachedConfig.serverPort}`,
   };
+
+  try {
+    localStorage.setItem('pcclub_admin_config', JSON.stringify(cachedConfig));
+  } catch {}
 
   if (window.adminAPI?.saveConfig) {
     try {

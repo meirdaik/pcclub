@@ -34,6 +34,8 @@ class UnlockRequest(BaseModel):
     password: str | None = None
     remaining_seconds: int = Field(3600, gt=0)
     tariff_id: str | None = None
+    charge_balance: bool = False
+    payment_method: str = "CASH"
 
 
 class QrUnlockRequest(BaseModel):
@@ -46,6 +48,8 @@ class QrUnlockRequest(BaseModel):
 
 class ExtendRequest(BaseModel):
     additional_seconds: int = Field(1800, gt=0)  # Default +30 min
+    charge_balance: bool = False
+    cost_kzt: int | None = None
 
 
 class OrderItem(BaseModel):
@@ -58,6 +62,8 @@ class OrderRequest(BaseModel):
     items: list[OrderItem]
     total_kzt: int
     note: str | None = None
+    username: str | None = None
+    pay_from_balance: bool = False
 
 
 class CallAdminRequest(BaseModel):
@@ -156,12 +162,61 @@ async def unlock_pc(
             manager.clear_reservation(str(pc.id))
 
     # 3. Create or update GamingSession record if user and pc exist
+    session_revenue = 0
+    if body.tariff_id:
+        try:
+            tariff = await session.get(Tariff, uuid.UUID(body.tariff_id))
+            if tariff:
+                session_revenue = tariff.price_kzt
+        except Exception:
+            pass
+    if session_revenue == 0 and not is_admin_user:
+        is_vip_pc = pc is not None and (
+            "vip" in str(pc.label).lower()
+            or (
+                int("".join(filter(str.isdigit, str(pc.label))) or 1) > 8
+            )
+        )
+        hourly_rate = 1500 if is_vip_pc else 1000
+        session_revenue = max(500, int((body.remaining_seconds / 3600) * hourly_rate))
+
+    if body.charge_balance and user is not None and not is_admin_user:
+        if user.balance_kzt < session_revenue:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Insufficient balance. Session costs {session_revenue} ₸, your balance is {user.balance_kzt} ₸.",
+            )
+        user.balance_kzt -= session_revenue
+
     if user and pc:
-        end_time = datetime.now(UTC) + timedelta(seconds=body.remaining_seconds)
+        # Close any stale active/paused sessions on this station first
+        stale_sessions = (
+            await session.scalars(
+                select(GamingSession).where(
+                    GamingSession.pc_id == pc.id,
+                    GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED]),
+                )
+            )
+        ).all()
+        now_utc = datetime.now(UTC)
+        for stale in stale_sessions:
+            stale.status = SessionStatus.COMPLETED
+            stale.remaining_seconds = 0
+            stale.end_time = now_utc
+
+        end_time = now_utc + timedelta(seconds=body.remaining_seconds)
+        parsed_tariff_id: uuid.UUID | None = None
+        if body.tariff_id:
+            try:
+                parsed_tariff_id = uuid.UUID(body.tariff_id)
+            except Exception:
+                parsed_tariff_id = None
+
         gaming_session = GamingSession(
             user_id=user.id,
             pc_id=pc.id,
-            start_time=datetime.now(UTC),
+            tariff_id=parsed_tariff_id,
+            start_time=now_utc,
             end_time=end_time,
             remaining_seconds=body.remaining_seconds,
             status=SessionStatus.ACTIVE,
@@ -171,34 +226,37 @@ async def unlock_pc(
         pc.current_user_id = user.id
         pc.remaining_seconds = body.remaining_seconds
 
-        # Record revenue in active cashier shift
-        session_revenue = 0
-        if body.tariff_id:
-            try:
-                tariff = await session.get(Tariff, uuid.UUID(body.tariff_id))
-                if tariff:
-                    session_revenue = tariff.price_kzt
-            except Exception:
-                pass
-        if session_revenue == 0:
-            session_revenue = max(500, int((body.remaining_seconds / 3600) * 1000))
+        if session_revenue > 0 and not is_admin_user:
+            tx = Transaction(
+                user_id=user.id,
+                pc_id=pc.id,
+                amount_kzt=-session_revenue if body.charge_balance else session_revenue,
+                type="SESSION",
+                description=(
+                    f"Session on {pc.label} ({body.remaining_seconds // 60}m, "
+                    f"{'Balance' if body.charge_balance else body.payment_method})"
+                ),
+                status="SUCCEEDED",
+            )
+            session.add(tx)
 
-        shift = await session.scalar(select(CashierShift).where(CashierShift.is_active == True).limit(1))  # noqa: E712
-        if not shift:
-            shift = CashierShift(cashier_name="Admin Cashier", is_active=True)
-            session.add(shift)
-            await session.flush()
-        shift.total_sessions += 1
-        shift.session_revenue_kzt += session_revenue
-        shift.total_revenue_kzt = shift.session_revenue_kzt + shift.order_revenue_kzt
+            shift = await session.scalar(select(CashierShift).where(CashierShift.is_active == True).limit(1))  # noqa: E712
+            if not shift:
+                shift = CashierShift(cashier_name="Admin Cashier", is_active=True)
+                session.add(shift)
+                await session.flush()
+            shift.total_sessions += 1
+            shift.session_revenue_kzt += session_revenue
+            shift.total_revenue_kzt = shift.session_revenue_kzt + shift.order_revenue_kzt
         await session.commit()
 
     # 4. Push UNLOCK via WebSocket
+    user_balance = user.balance_kzt if user else 5000
     payload = {
         "username": body.username,
         "remaining_seconds": body.remaining_seconds,
         "is_admin": is_admin_user,
-        "balance": user.balance_kzt if user else 5000,
+        "balance": user_balance,
     }
 
     sent = await manager.send_command(pc_id, "UNLOCK", payload)
@@ -212,6 +270,7 @@ async def unlock_pc(
             "status": "BUSY",
             "current_user": body.username,
             "remaining_seconds": body.remaining_seconds,
+            "is_paused": False,
         },
     )
     if pc is not None:
@@ -221,14 +280,16 @@ async def unlock_pc(
                 "status": "BUSY",
                 "current_user": body.username,
                 "remaining_seconds": body.remaining_seconds,
+                "is_paused": False,
             },
         )
 
     logger.info(
-        "PC %s: UNLOCK requested for %s (remaining: %ds, sent: %s)",
+        "PC %s: UNLOCK requested for %s (remaining: %ds, cost: %d₸, sent: %s)",
         pc_id,
         body.username,
         body.remaining_seconds,
+        session_revenue,
         sent,
     )
     return CommandResult(
@@ -238,6 +299,9 @@ async def unlock_pc(
             "username": body.username,
             "remaining_seconds": body.remaining_seconds,
             "is_admin": is_admin_user,
+            "balance": user_balance,
+            "balance_kzt": user_balance,
+            "cost_kzt": session_revenue,
         },
     )
 
@@ -249,9 +313,23 @@ async def lock_pc(
     settings: SettingsDep,
     manager: PcSessionManager = Depends(get_pc_session_manager),
 ) -> CommandResult:
-    """Send LOCK to a connected PC kiosk client."""
+    """Send LOCK to a connected PC kiosk client and close active DB sessions."""
     pc = await _resolve_pc(session, pc_id)
     if pc:
+        now_utc = datetime.now(UTC)
+        active_sessions = (
+            await session.scalars(
+                select(GamingSession).where(
+                    GamingSession.pc_id == pc.id,
+                    GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED]),
+                )
+            )
+        ).all()
+        for active_sess in active_sessions:
+            active_sess.status = SessionStatus.COMPLETED
+            active_sess.remaining_seconds = 0
+            active_sess.end_time = now_utc
+
         pc.session_status = "FREE"
         pc.current_user_id = None
         pc.remaining_seconds = 0
@@ -263,27 +341,19 @@ async def lock_pc(
         sent = await manager.send_command(str(pc.id), "LOCK")
 
     # Immediately reflect FREE state in memory registry for zero-delay admin UI updates
-    manager.update_telemetry(
-        pc_id,
-        {
-            "status": "FREE",
-            "current_user": None,
-            "remaining_seconds": 0,
-            "active_game": None,
-        },
-    )
+    free_state = {
+        "status": "FREE",
+        "current_user": None,
+        "remaining_seconds": 0,
+        "active_game": None,
+        "alert": None,
+        "is_paused": False,
+    }
+    manager.update_telemetry(pc_id, free_state)
     if pc is not None:
-        manager.update_telemetry(
-            str(pc.id),
-            {
-                "status": "FREE",
-                "current_user": None,
-                "remaining_seconds": 0,
-                "active_game": None,
-            },
-        )
+        manager.update_telemetry(str(pc.id), free_state)
 
-    logger.info("PC %s: LOCK command sent", pc_id)
+    logger.info("PC %s: LOCK command sent (active sessions closed)", pc_id)
     return CommandResult(ok=True, detail=f"LOCK sent to {pc_id}")
 
 
@@ -567,26 +637,107 @@ async def extend_session(
     session: SessionDep,
     manager: PcSessionManager = Depends(get_pc_session_manager),
 ) -> CommandResult:
-    """Add time to an active session on station and push WebSocket update."""
+    """Add time to an active session on station, update DB session/revenue, and push WS update."""
     pc = await _resolve_pc(session, pc_id)
     state = manager.get_pc_state(pc_id)
-    current_rem = state.get("remaining_seconds", 0)
+    current_rem = max(int(state.get("remaining_seconds", 0)), pc.remaining_seconds if pc else 0)
     new_rem = current_rem + body.additional_seconds
+
+    is_vip_pc = pc is not None and (
+        "vip" in str(pc.label).lower()
+        or int("".join(filter(str.isdigit, str(pc.label))) or 1) > 8
+    )
+    hourly_rate = 1500 if is_vip_pc else 1000
+    ext_cost = (
+        body.cost_kzt
+        if body.cost_kzt is not None
+        else max(300, int((body.additional_seconds / 3600) * hourly_rate))
+    )
+
+    user: User | None = None
+    if pc and pc.current_user_id:
+        user = await session.get(User, pc.current_user_id)
+    if not user and state.get("current_user"):
+        user = await session.scalar(select(User).where(User.username == state["current_user"]))
+
+    if body.charge_balance and user is not None and user.role != "admin":
+        if user.balance_kzt < ext_cost:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Insufficient balance to extend (+{body.additional_seconds // 60}m costs {ext_cost} ₸, balance is {user.balance_kzt} ₸).",
+            )
+        user.balance_kzt -= ext_cost
 
     if pc:
         pc.remaining_seconds = new_rem
+        active_sess = (
+            await session.scalars(
+                select(GamingSession)
+                .where(
+                    GamingSession.pc_id == pc.id,
+                    GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED]),
+                )
+                .order_by(GamingSession.start_time.desc())
+                .limit(1)
+            )
+        ).first()
+        if active_sess:
+            active_sess.remaining_seconds = new_rem
+            if active_sess.end_time:
+                base_end = active_sess.end_time
+                if base_end.tzinfo is None:
+                    base_end = base_end.replace(tzinfo=UTC)
+                active_sess.end_time = max(base_end, datetime.now(UTC)) + timedelta(
+                    seconds=body.additional_seconds
+                )
+            else:
+                active_sess.end_time = datetime.now(UTC) + timedelta(seconds=new_rem)
+
+        if user and ext_cost > 0:
+            tx = Transaction(
+                user_id=user.id,
+                pc_id=pc.id,
+                amount_kzt=-ext_cost if body.charge_balance else ext_cost,
+                type="SESSION",
+                description=f"Time Extension +{body.additional_seconds // 60}m on {pc.label}",
+                status="SUCCEEDED",
+            )
+            session.add(tx)
+
+        if ext_cost > 0:
+            shift = await session.scalar(select(CashierShift).where(CashierShift.is_active == True).limit(1))  # noqa: E712
+            if not shift:
+                shift = CashierShift(cashier_name="Admin Cashier", is_active=True)
+                session.add(shift)
+                await session.flush()
+            shift.session_revenue_kzt += ext_cost
+            shift.total_revenue_kzt = shift.session_revenue_kzt + shift.order_revenue_kzt
         await session.commit()
 
-    payload = {"remaining_seconds": new_rem, "added_seconds": body.additional_seconds}
+    payload: dict[str, Any] = {
+        "remaining_seconds": new_rem,
+        "added_seconds": body.additional_seconds,
+    }
+    if user is not None:
+        payload["balance"] = user.balance_kzt
+
     sent = await manager.send_command(pc_id, "EXTEND", payload)
     if not sent and pc is not None:
         sent = await manager.send_command(str(pc.id), "EXTEND", payload)
 
-    logger.info("PC %s: Extended +%ds (New total: %ds)", pc_id, body.additional_seconds, new_rem)
+    manager.update_telemetry(pc_id, {"remaining_seconds": new_rem})
+    if pc is not None:
+        manager.update_telemetry(str(pc.id), {"remaining_seconds": new_rem})
+
+    logger.info("PC %s: Extended +%ds (New total: %ds, cost: %d₸)", pc_id, body.additional_seconds, new_rem, ext_cost)
     return CommandResult(
         ok=True,
-        detail=f"Session extended +{body.additional_seconds}s",
-        data={"remaining_seconds": new_rem},
+        detail=f"Session extended +{body.additional_seconds // 60}m",
+        data={
+            "remaining_seconds": new_rem,
+            "cost_kzt": ext_cost,
+            "balance_kzt": user.balance_kzt if user else None,
+        },
     )
 
 
@@ -644,12 +795,35 @@ async def place_station_order(
     manager: PcSessionManager = Depends(get_pc_session_manager),
 ) -> CommandResult:
     """Player orders snacks / energy drinks delivered to their station."""
+    pc = await _resolve_pc(session, pc_id)
+    state = manager.get_pc_state(pc_id)
+
+    # Resolve actual seated user (body.username -> pc.current_user_id -> telemetry -> player1 fallback)
+    user: User | None = None
+    if body.username:
+        user = await session.scalar(
+            select(User).where(or_(User.username == body.username, User.phone == body.username)).limit(1)
+        )
+    if not user and pc and pc.current_user_id:
+        user = await session.get(User, pc.current_user_id)
+    if not user and state.get("current_user"):
+        user = await session.scalar(select(User).where(User.username == state["current_user"]).limit(1))
+    if not user:
+        user = await session.scalar(select(User).where(User.username == "player1").limit(1))
+
+    if body.pay_from_balance and user is not None and user.role != "admin":
+        if user.balance_kzt < body.total_kzt:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Insufficient balance for bar order ({body.total_kzt} ₸ needed, balance is {user.balance_kzt} ₸).",
+            )
+        user.balance_kzt -= body.total_kzt
+
     item_summary = ", ".join(f"{it.name} x{it.quantity}" for it in body.items)
     alert_msg = f"Order ({body.total_kzt}₸): {item_summary}"
     manager.set_alert(pc_id, alert_msg)
 
-    # Record snack order in DB
-    user = await session.scalar(select(User).where(User.username == "player1").limit(1))
+    order_id: str | None = None
     if user:
         snack = SnackOrder(
             user_id=user.id,
@@ -660,7 +834,18 @@ async def place_station_order(
             status="PENDING",
         )
         session.add(snack)
-        await session.commit()
+        await session.flush()
+        order_id = str(snack.id)
+
+        tx = Transaction(
+            user_id=user.id,
+            pc_id=pc.id if pc else None,
+            amount_kzt=-body.total_kzt if body.pay_from_balance else body.total_kzt,
+            type="SNACK",
+            description=f"Bar Order on {pc.label if pc else pc_id}: {item_summary}",
+            status="SUCCEEDED",
+        )
+        session.add(tx)
 
     # Also increment current cashier shift order revenue
     shift = await session.scalar(select(CashierShift).where(CashierShift.is_active == True).limit(1))  # noqa: E712
@@ -673,8 +858,19 @@ async def place_station_order(
     shift.total_revenue_kzt = shift.session_revenue_kzt + shift.order_revenue_kzt
     await session.commit()
 
-    logger.info("PC %s [SNACK ORDER]: %s (Total: %d₸)", pc_id, item_summary, body.total_kzt)
-    return CommandResult(ok=True, detail=f"Order received for {pc_id}. Administrator dispatched.")
+    if body.pay_from_balance and user is not None:
+        await manager.send_command(pc_id, "BALANCE_UPDATE", {"balance": user.balance_kzt})
+
+    logger.info("PC %s [SNACK ORDER]: %s (Total: %d₸, User: %s)", pc_id, item_summary, body.total_kzt, user.username if user else "guest")
+    return CommandResult(
+        ok=True,
+        detail=f"Order received for {pc_id}. Administrator dispatched.",
+        data={
+            "order_id": order_id,
+            "balance_kzt": user.balance_kzt if user else None,
+            "status": "PENDING",
+        },
+    )
 
 
 @router.post("/{pc_id}/power-plan")
@@ -791,9 +987,24 @@ async def list_admin_pcs(
     manager: PcSessionManager = Depends(get_pc_session_manager),
 ) -> list[dict[str, Any]]:
     """Return all club PCs with real-time merged status (Free, Busy, Offline, Alert)."""
-    db_pcs = (
-        await session.scalars(select(Pc).options(selectinload(Pc.zone)).order_by(Pc.label))
+    db_pcs_raw = (
+        await session.scalars(select(Pc).options(selectinload(Pc.zone)))
     ).all()
+    # Natural numeric sorting: PC #1, PC #2, ..., PC #12 (not PC #1, PC #10, PC #11...)
+    db_pcs = sorted(
+        db_pcs_raw,
+        key=lambda p: (
+            int("".join(filter(str.isdigit, p.label)) or 9999),
+            p.label.lower(),
+        ),
+    )
+    # Preload seated usernames so DB-persisted sessions show real names even before telemetry arrives
+    seated_user_ids = {p.current_user_id for p in db_pcs if p.current_user_id is not None}
+    user_map: dict[uuid.UUID, str] = {}
+    if seated_user_ids:
+        users = (await session.scalars(select(User).where(User.id.in_(seated_user_ids)))).all()
+        user_map = {u.id: (u.username or u.phone) for u in users}
+
     live_states = manager.get_all_states()
 
     result = []
@@ -801,7 +1012,6 @@ async def list_admin_pcs(
     if db_pcs:
         for p in db_pcs:
             # Check telemetry by canonical id, name, or label
-            pc_key = p.name or p.label.lower().replace(" ", "").replace("#", "-")  # noqa: F841
             canonical_key = f"pc-{int(''.join(filter(str.isdigit, p.label)) or 1):03d}"
 
             telemetry = (
@@ -818,8 +1028,11 @@ async def list_admin_pcs(
             )
             alert = telemetry.get("alert")
             rem_sec = telemetry.get("remaining_seconds", p.remaining_seconds)
-            current_user = telemetry.get("current_user")
+            current_user = telemetry.get("current_user") or (
+                user_map.get(p.current_user_id) if p.current_user_id else None
+            )
             active_game = telemetry.get("active_game", p.current_game)
+            is_paused = bool(telemetry.get("is_paused", False)) or telemetry.get("status") == "PAUSED"
 
             # Check upcoming booking within next 15 minutes (RESERVED hold state)
             now_utc = datetime.now(UTC)
@@ -852,9 +1065,11 @@ async def list_admin_pcs(
                 if existing_res:
                     reservation_data = existing_res
 
-            # Determine live status: ALERT > BUSY > RESERVED > FREE > OFFLINE
+            # Determine live status: ALERT > PAUSED > BUSY > RESERVED > FREE > OFFLINE
             if alert:
                 computed_status = "ALERT"
+            elif is_paused and rem_sec > 0:
+                computed_status = "PAUSED"
             elif rem_sec > 0:
                 computed_status = "BUSY"
             elif reservation_data:
@@ -884,6 +1099,7 @@ async def list_admin_pcs(
                     "remaining_seconds": rem_sec,
                     "current_game": active_game,
                     "alert": alert,
+                    "is_paused": is_paused,
                     "reservation": reservation_data,
                     "specs": p.specs,
                     "cpu_usage": telemetry.get("cpu_usage", 18 if computed_status == "BUSY" else 4),
@@ -1003,8 +1219,9 @@ async def update_snack_order_status(
     order_id: str,
     body: OrderStatusUpdateRequest,
     session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
 ) -> CommandResult:
-    """Update status of a snack bar order (DELIVERED, CANCELLED, PENDING)."""
+    """Update status of a snack bar order (DELIVERED, CANCELLED, PENDING) and notify station."""
     try:
         o_uuid = uuid.UUID(order_id)
         order = await session.get(SnackOrder, o_uuid)
@@ -1014,6 +1231,23 @@ async def update_snack_order_status(
         raise HTTPException(status_code=404, detail="Order not found")
     order.status = body.status
     await session.commit()
+
+    # Notify player kiosk via WebSocket and clear bar-order alert when delivered/cancelled
+    await manager.send_command(
+        order.pc_id,
+        "ORDER_UPDATE",
+        {
+            "order_id": str(order.id),
+            "status": body.status,
+            "description": order.description,
+            "amount_kzt": order.amount_kzt,
+        },
+    )
+    if body.status in ("DELIVERED", "CANCELLED"):
+        st = manager.get_pc_state(order.pc_id)
+        if st.get("alert") and str(st.get("alert", "")).startswith("Order"):
+            manager.clear_alert(order.pc_id)
+
     logger.info("Order %s updated to status: %s", order_id, body.status)
     return CommandResult(ok=True, detail=f"Order status updated to {body.status}")
 

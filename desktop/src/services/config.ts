@@ -25,18 +25,33 @@ export async function initAppConfig(): Promise<AppConfig> {
 
   // Parse URL query parameters if present (e.g. ?pc_id=pc-002&server_ip=192.168.1.50)
   const params = new URLSearchParams(window.location.search);
+
+  // Restore saved web configuration from localStorage if no explicit URL override
+  let savedLocal: Partial<AppConfig> = {};
+  try {
+    const raw = localStorage.getItem('pcclub_kiosk_config');
+    if (raw) savedLocal = JSON.parse(raw);
+  } catch {}
+
+  const defaultHost =
+    window.location.hostname && window.location.hostname !== 'localhost'
+      ? window.location.hostname
+      : '127.0.0.1';
   const qServerIp =
     params.get('server_ip') ||
     params.get('serverIp') ||
-    (window.location.hostname && window.location.hostname !== 'localhost'
-      ? window.location.hostname
-      : '127.0.0.1');
-  const qServerPort = Number(params.get('server_port') || params.get('serverPort') || 8000);
-  const qPcId = params.get('pc_id') || params.get('pcId') || 'pc-001';
+    savedLocal.serverIp ||
+    defaultHost;
+  const qServerPort = Number(
+    params.get('server_port') || params.get('serverPort') || savedLocal.serverPort || 8000,
+  );
+  const qPcId = params.get('pc_id') || params.get('pcId') || savedLocal.pcId || 'pc-001';
   const qPcLabel =
     params.get('pc_label') ||
     params.get('pcLabel') ||
-    `PC #${qPcId.replace(/\D/g, '') || '1'}`;
+    (params.get('pc_id') || params.get('pcId')
+      ? `PC #${qPcId.replace(/\D/g, '') || '1'}`
+      : savedLocal.pcLabel || `PC #${qPcId.replace(/\D/g, '') || '1'}`);
 
   cachedConfig = {
     serverIp: qServerIp,
@@ -46,7 +61,7 @@ export async function initAppConfig(): Promise<AppConfig> {
     pcId: qPcId,
     pcNumber: Number(qPcId.replace(/\D/g, '') || 1),
     pcLabel: qPcLabel,
-    authToken: 'dev-pc-token',
+    authToken: savedLocal.authToken || 'dev-pc-token',
   };
 
   console.log('[Config] Initialized configuration from Environment/URL:', cachedConfig);

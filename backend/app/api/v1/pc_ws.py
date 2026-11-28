@@ -141,7 +141,7 @@ async def pc_websocket(
             select(GamingSession)
             .where(
                 GamingSession.pc_id == pc.id,
-                GamingSession.status == SessionStatus.ACTIVE,
+                GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED]),
             )
             .order_by(GamingSession.start_time.desc())
             .limit(1)
@@ -152,7 +152,10 @@ async def pc_websocket(
             def _to_utc(dt: datetime) -> datetime:
                 return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
-            if active_sess.end_time:
+            is_paused_sess = active_sess.status == SessionStatus.PAUSED
+            if is_paused_sess:
+                remaining_sec = max(0, int(active_sess.remaining_seconds))
+            elif active_sess.end_time:
                 remaining_sec = int((_to_utc(active_sess.end_time) - now_utc).total_seconds())
             else:
                 elapsed = int((now_utc - _to_utc(active_sess.start_time)).total_seconds())
@@ -168,14 +171,18 @@ async def pc_websocket(
                     "is_admin": (user.role == "admin") if user else False,
                     "balance": user.balance_kzt if user else 5000,
                     "is_recovery": True,
+                    "is_paused": is_paused_sess,
                 }
                 await ws.send_json(recovery_payload)
+                if is_paused_sess:
+                    await ws.send_json({"action": "PAUSE", "remaining_seconds": remaining_sec})
                 manager.update_telemetry(
                     pc_key,
                     {
-                        "status": "BUSY",
+                        "status": "PAUSED" if is_paused_sess else "BUSY",
                         "current_user": uname,
                         "remaining_seconds": remaining_sec,
+                        "is_paused": is_paused_sess,
                     },
                 )
                 logger.info(
