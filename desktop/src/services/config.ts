@@ -46,12 +46,13 @@ export async function initAppConfig(): Promise<AppConfig> {
     params.get('server_port') || params.get('serverPort') || savedLocal.serverPort || 8000,
   );
   const qPcId = params.get('pc_id') || params.get('pcId') || savedLocal.pcId || 'pc-001';
+  const qPcNum = Number(qPcId.replace(/\D/g, '') || 1);
   const qPcLabel =
     params.get('pc_label') ||
     params.get('pcLabel') ||
     (params.get('pc_id') || params.get('pcId')
-      ? `PC #${qPcId.replace(/\D/g, '') || '1'}`
-      : savedLocal.pcLabel || `PC #${qPcId.replace(/\D/g, '') || '1'}`);
+      ? `PC #${qPcNum}`
+      : savedLocal.pcLabel || `PC #${qPcNum}`);
 
   cachedConfig = {
     serverIp: qServerIp,
@@ -59,7 +60,7 @@ export async function initAppConfig(): Promise<AppConfig> {
     serverUrl: `http://${qServerIp}:${qServerPort}`,
     wsUrl: `ws://${qServerIp}:${qServerPort}`,
     pcId: qPcId,
-    pcNumber: Number(qPcId.replace(/\D/g, '') || 1),
+    pcNumber: qPcNum,
     pcLabel: qPcLabel,
     authToken: savedLocal.authToken || 'dev-pc-token',
   };

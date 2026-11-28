@@ -1046,7 +1046,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
                 apex: 'https://images.unsplash.com/photo-1552820728-8b83bb6b773f?auto=format&fit=crop&w=1400&q=80',
                 cyberpunk: 'https://images.unsplash.com/photo-1605810230434-7631ac76ec81?auto=format&fit=crop&w=1400&q=80',
                 pubg: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?auto=format&fit=crop&w=1400&q=80',
-                steam: 'https://images.unsplash.com/photo-1612287232049-74d6c44fa784?auto=format&fit=crop&w=1400&q=80',
+                steam: 'https://images.unsplash.com/photo-1593305841991-05c297ba4575?auto=format&fit=crop&w=1400&q=80',
                 discord: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1400&q=80',
                 youtube_app: 'https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?auto=format&fit=crop&w=1400&q=80',
               };
@@ -1720,10 +1720,11 @@ const styles: Record<string, React.CSSProperties> = {
   },
   heroBanner: {
     position: 'relative',
-    height: '210px',
+    height: '205px',
+    minHeight: '205px',
+    flexShrink: 0,
     borderRadius: '16px',
     overflow: 'hidden',
-    marginBottom: '18px',
     border: '1px solid rgba(0, 240, 255, 0.25)',
     boxShadow: '0 10px 30px rgba(0, 0, 0, 0.6)',
   },
@@ -1812,7 +1813,7 @@ const styles: Record<string, React.CSSProperties> = {
   categoryFilterBar: {
     display: 'flex',
     gap: '8px',
-    marginBottom: '16px',
+    flexShrink: 0,
   },
   filterChip: {
     padding: '6px 14px',

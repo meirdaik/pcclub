@@ -120,6 +120,24 @@ export default function App() {
     return () => clearInterval(interval);
   }, [loadData]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedPc(null);
+        setIsAlertsOpen(false);
+        setIsSettingsOpen(false);
+        setIsShiftOpen(false);
+        setIsOrdersOpen(false);
+        setIsBroadcastOpen(false);
+        setIsPlayersOpen(false);
+        setIsTariffsOpen(false);
+        setIsAnalyticsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   // Quick Card Handlers
   const handleQuickUnlock = async (pc: ClubPc) => {
     const isVip = (pc.zone || '').toLowerCase().includes('vip');
@@ -288,8 +306,14 @@ export default function App() {
           <span style={{ width: '9px', height: '9px', borderRadius: '50%', backgroundColor: color, boxShadow: `0 0 8px ${color}` }} />
         </div>
         <div style={{ fontSize: '11px', color, fontWeight: 800, marginTop: '6px' }}>{pc.status}</div>
-        <div style={{ fontSize: '12px', color: '#cbd5e1', marginTop: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {pc.current_user ? `@${pc.current_user}` : pc.reservation?.user ? `Hold: @${pc.reservation.user}` : 'Available'}
+        <div style={{ fontSize: '12px', color: pc.status === 'OFFLINE' ? '#64748b' : '#cbd5e1', marginTop: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {pc.current_user
+            ? `@${pc.current_user}`
+            : pc.reservation?.user
+            ? `Hold: @${pc.reservation.user}`
+            : pc.status === 'OFFLINE'
+            ? 'Offline / Power Off'
+            : 'Ready for Player'}
         </div>
         {pc.remaining_seconds > 0 && (
           <div className="font-orbitron" style={{ fontSize: '13px', fontWeight: 800, color: '#fff', marginTop: '6px' }}>

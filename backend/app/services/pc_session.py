@@ -175,9 +175,9 @@ class PcSessionManager:
         existing["last_heartbeat"] = time.time()
 
         if "status" in data:
-            # If there's an active alert, preserve ALERT status unless unlocked/locked
+            # Preserve ALERT status whenever an active alert is present (including LOCKED call-reception)
             status = data["status"]
-            if existing.get("alert") and status != "LOCKED":
+            if existing.get("alert"):
                 existing["status"] = "ALERT"
             else:
                 existing["status"] = status

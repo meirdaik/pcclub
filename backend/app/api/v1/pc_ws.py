@@ -122,11 +122,11 @@ async def pc_websocket(
     # ------------------------------------------------------------------
     await manager.connect(pc_key, ws)
     if pc is not None:
-        # Also map the DB UUID and label so unlock/transfer reaches this connection
-        await manager.alias(str(pc.id), pc_key)
-        await manager.alias(pc.label, pc_key)
-        await manager.alias(pc.label.lower(), pc_key)
-        await manager.alias(pc_key, str(pc.id))
+        # Map DB UUID and label aliases -> canonical pc_key (never overwrite pc_key -> UUID!)
+        canonical_key = manager._aliases.get(pc_key, pc_key)
+        await manager.alias(str(pc.id), canonical_key)
+        await manager.alias(pc.label, canonical_key)
+        await manager.alias(pc.label.lower(), canonical_key)
 
     await ws.send_json({"type": "auth_ok"})
     logger.info("PC %s: authenticated and connected", pc_key)

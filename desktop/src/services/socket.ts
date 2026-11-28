@@ -2,6 +2,7 @@ import { ServerMessage, ClientMessage } from '../types';
 import { getAppConfig } from './config';
 
 type MessageHandler = (message: ServerMessage) => void;
+type ConnectionHandler = (connected: boolean) => void;
 
 const HEARTBEAT_INTERVAL = 5_000; // 5 seconds telemetry heartbeat
 const RECONNECT_DELAY = 2_000; // Fast 2-second aggressive auto-reconnect for production stability
@@ -9,10 +10,27 @@ const RECONNECT_DELAY = 2_000; // Fast 2-second aggressive auto-reconnect for pr
 class SocketService {
   private ws: WebSocket | null = null;
   private handlers: Set<MessageHandler> = new Set();
+  private connHandlers: Set<ConnectionHandler> = new Set();
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private shouldReconnect = true;
+
+  private notifyConnection(connected: boolean): void {
+    this.connHandlers.forEach((cb) => {
+      try {
+        cb(connected);
+      } catch {}
+    });
+  }
+
+  onConnectionChange(handler: ConnectionHandler): () => void {
+    this.connHandlers.add(handler);
+    handler(this.isConnected());
+    return () => {
+      this.connHandlers.delete(handler);
+    };
+  }
 
   // Live telemetry state
   private currentStatus: 'LOCKED' | 'ACTIVE' = 'LOCKED';
@@ -45,33 +63,39 @@ class SocketService {
   }
 
   private doConnect(): void {
-    if (this.ws?.readyState === WebSocket.OPEN) return;
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
 
     const config = getAppConfig();
     const url = `${config.wsUrl}/ws/pc/${config.pcId}`;
     console.log(`[SENET Socket] Connecting to ${url}...`);
 
+    let socket: WebSocket;
     try {
-      this.ws = new WebSocket(url);
+      socket = new WebSocket(url);
+      this.ws = socket;
     } catch (err) {
       console.warn('[SENET Socket] Connection error:', err);
       this.scheduleReconnect();
       return;
     }
 
-    this.ws.onopen = () => {
+    socket.onopen = () => {
+      if (this.ws !== socket || socket.readyState !== WebSocket.OPEN) return;
       console.log(`[SENET Socket] Connected to club server for ${config.pcId}`);
       this.reconnectAttempt = 0;
+      this.notifyConnection(true);
 
       // Send authentication handshake
       const authMsg: ClientMessage = { type: 'auth', token: config.authToken };
-      this.ws?.send(JSON.stringify(authMsg));
+      socket.send(JSON.stringify(authMsg));
 
       // Start 5-second heartbeat telemetry
       this.startHeartbeat();
     };
 
-    this.ws.onmessage = async (event: MessageEvent) => {
+    socket.onmessage = async (event: MessageEvent) => {
       try {
         const message = JSON.parse(event.data) as ServerMessage;
         console.log('[SENET Socket] Message received:', message);
@@ -100,17 +124,22 @@ class SocketService {
       }
     };
 
-    this.ws.onclose = () => {
+    socket.onclose = () => {
+      if (this.ws !== socket) return;
       console.log('[SENET Socket] Disconnected');
       this.stopHeartbeat();
+      this.notifyConnection(false);
       if (this.shouldReconnect) {
         this.scheduleReconnect();
       }
     };
 
-    this.ws.onerror = (err) => {
+    socket.onerror = (err) => {
+      if (this.ws !== socket) return;
       console.error('[SENET Socket] Socket error:', err);
-      this.ws?.close();
+      try {
+        socket.close();
+      } catch {}
     };
   }
 

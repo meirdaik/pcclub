@@ -134,7 +134,14 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
       }
     });
 
-    return () => unsubscribe();
+    const unsubConn = socketService.onConnectionChange((connected) => {
+      setIsWsConnected(connected);
+    });
+
+    return () => {
+      unsubscribe();
+      unsubConn();
+    };
   }, []);
 
   useEffect(() => {
@@ -461,7 +468,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
             <div style={styles.specFeatures}>
               <div style={styles.specItem}>
                 <CheckCircle2 size={13} color="#00ff88" />
-                <span>RTX 4080 Super • 360Hz OLED</span>
+                <span>{isVipStation ? 'RTX 4080 Super • 360Hz OLED' : 'RTX 4060 8GB • 240Hz Fast IPS'}</span>
               </div>
               <div style={styles.specItem}>
                 <CheckCircle2 size={13} color="#00ff88" />

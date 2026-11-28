@@ -268,24 +268,24 @@ function App() {
         />
       )}
 
-      {/* Live Push Notification Toast (Balance Top-Up, Pause, Order Delivery, Time Extension) */}
+      {/* Live Push Notification Toast (Bottom-Right so it never overlaps Header Timer) */}
       {liveNotice && (
         <div
           style={{
             position: 'fixed',
-            top: '22px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            backgroundColor: 'rgba(8, 16, 36, 0.95)',
+            bottom: '26px',
+            right: '26px',
+            backgroundColor: 'rgba(8, 16, 36, 0.96)',
             border: '1px solid #00f0ff',
-            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.6), 0 0 22px rgba(0, 240, 255, 0.35)',
+            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.65), 0 0 22px rgba(0, 240, 255, 0.35)',
             color: '#f8fafc',
-            padding: '12px 22px',
+            padding: '12px 20px',
             borderRadius: '12px',
             fontSize: '13px',
             fontWeight: 700,
             zIndex: 999998,
             backdropFilter: 'blur(16px)',
+            maxWidth: '460px',
           }}
         >
           {liveNotice}
