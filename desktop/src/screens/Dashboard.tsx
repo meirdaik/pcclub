@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Play, Sparkles, Flame, Clock, PlusCircle, PauseCircle } from 'lucide-react';
-import { SessionInfo, GameItem, MenuItem, CartItem, SystemStats, StationOrder } from '../types';
+import { Play, Sparkles, Flame, Clock, PlusCircle, PauseCircle, CreditCard, Crown } from 'lucide-react';
+import { SessionInfo, GameItem, MenuItem, CartItem, SystemStats, StationOrder, LoyaltyProfile } from '../types';
 import { socketService } from '../services/socket';
 import { getAppConfig } from '../services/config';
 import GameCard3D from '../components/GameCard3D';
+import KaspiTopUpModal from '../components/KaspiTopUpModal';
+import TournamentsTab from '../components/TournamentsTab';
 
 interface DashboardProps {
   session: SessionInfo;
@@ -12,7 +14,7 @@ interface DashboardProps {
   onUpdateSession?: (patch: Partial<SessionInfo>) => void;
 }
 
-type TabType = 'games' | 'browser' | 'bar' | 'admin' | 'system';
+type TabType = 'games' | 'browser' | 'bar' | 'tournaments' | 'admin' | 'system';
 
 const SENET_GAMES: GameItem[] = [
   {
@@ -361,6 +363,9 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
   const [gameCategoryFilter, setGameCategoryFilter] = useState<string>('all');
   const [showExtendPopover, setShowExtendPopover] = useState(false);
   const [extending, setExtending] = useState(false);
+  const [showKaspiModal, setShowKaspiModal] = useState(false);
+  const [loyalty, setLoyalty] = useState<LoyaltyProfile | null>(null);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(SENET_MENU);
 
   // Embedded in-system browser state
   const [browserUrl, setBrowserUrl] = useState<string>('https://www.youtube.com');
@@ -477,9 +482,57 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
       .catch(() => {});
   }, [serverUrl, pcId]);
 
+  const loadLoyalty = useCallback(() => {
+    if (!session.username) return;
+    fetch(`${serverUrl}/api/pc/${pcId}/loyalty/${encodeURIComponent(session.username)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data.tier) {
+          setLoyalty(data);
+        }
+      })
+      .catch(() => {});
+  }, [serverUrl, pcId, session.username]);
+
+  const loadLiveBarMenu = useCallback(() => {
+    fetch(`${serverUrl}/api/bar/menu`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length > 0) {
+          setMenuItems(
+            rows.map((p: any) => ({
+              id: String(p.id),
+              name: p.name,
+              category: p.category || 'Snacks',
+              priceKzt: Number(p.price_kzt) || 0,
+              imageEmoji: p.emoji || '🥤',
+              description: p.description || '',
+              stockQty: typeof p.stock_qty === 'number' ? p.stock_qty : undefined,
+              lowStock: Boolean(p.low_stock),
+              inStock: p.in_stock !== undefined ? Boolean(p.in_stock) : true,
+            })),
+          );
+        }
+      })
+      .catch(() => {});
+  }, [serverUrl]);
+
   useEffect(() => {
     loadStationOrders();
-  }, [loadStationOrders]);
+    loadLoyalty();
+    loadLiveBarMenu();
+  }, [loadStationOrders, loadLoyalty, loadLiveBarMenu]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowKaspiModal(false);
+        setShowExtendPopover(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Fetch real system specs via Electron IPC
   useEffect(() => {
@@ -651,7 +704,10 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
   const addToCart = (item: MenuItem) => {
     setCart((prev) => {
       const existing = prev.find((i) => i.id === item.id);
+      const maxQty = item.stockQty !== undefined ? item.stockQty : 99;
+      if (maxQty <= 0) return prev;
       if (existing) {
+        if (existing.quantity >= maxQty) return prev;
         return prev.map((i) => (i.id === item.id ? { ...i, quantity: i.quantity + 1 } : i));
       }
       return [...prev, { id: item.id, name: item.name, priceKzt: item.priceKzt, quantity: 1, category: item.category, imageEmoji: item.imageEmoji }];
@@ -688,6 +744,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
         );
         setCart([]);
         loadStationOrders();
+        loadLiveBarMenu();
       } else {
         const errDetail = json?.error?.message || json?.detail || 'Order could not be placed.';
         setOrderFeedback(`⚠️ ${errDetail}`);
@@ -833,12 +890,56 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
 
         {/* Right Player & Shell Controls */}
         <div style={{ ...styles.headerRight, position: 'relative' }}>
-          <div style={styles.balanceWidget}>
-            <span style={styles.balanceLabel}>@{session.username.toUpperCase()} • WALLET</span>
+          <div
+            onClick={() => setShowKaspiModal(true)}
+            style={{ ...styles.balanceWidget, cursor: 'pointer' }}
+            title="Click to Top-Up via Kaspi QR or Redeem Promo Code"
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={styles.balanceLabel}>@{session.username.toUpperCase()}</span>
+              {loyalty && (
+                <span
+                  style={{
+                    fontSize: '9px',
+                    fontWeight: 900,
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    backgroundColor: `${loyalty.badge_color || '#cd7f32'}28`,
+                    color: loyalty.badge_color || '#fdba74',
+                    border: `1px solid ${loyalty.badge_color || '#cd7f32'}55`,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                  }}
+                >
+                  <Crown size={9} /> {loyalty.tier.toUpperCase()}
+                  {loyalty.cashback_pct > 0 ? ` +${loyalty.cashback_pct}%` : ''}
+                </span>
+              )}
+            </div>
             <span style={styles.balanceDigits}>
               {session.balanceKzt !== undefined ? `${session.balanceKzt.toLocaleString()} ₸` : '5,000 ₸'}
             </span>
           </div>
+
+          <button
+            onClick={() => {
+              setShowExtendPopover(false);
+              setShowKaspiModal(true);
+            }}
+            className="cyber-button"
+            style={{
+              ...styles.headerBtn,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              background: 'linear-gradient(135deg, #ff335f, #a855f7)',
+              borderColor: '#ff4d6d',
+            }}
+            title="Self-Service Kaspi QR Wallet Top-Up & Promo Vouchers"
+          >
+            <CreditCard size={13} /> KASPI TOP-UP
+          </button>
 
           <button
             onClick={() => setShowExtendPopover((v) => !v)}
@@ -1007,6 +1108,13 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
           style={styles.tabButton}
         >
           🍔 FOOD & BAR {cart.length > 0 && `(${cart.length})`}
+        </button>
+        <button
+          onClick={() => setActiveTab('tournaments')}
+          className={`cyber-button ${activeTab === 'tournaments' ? '' : 'secondary'}`}
+          style={styles.tabButton}
+        >
+          🏆 TOURNAMENTS
         </button>
         <button
           onClick={() => setActiveTab('admin')}
@@ -1312,23 +1420,61 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
               </div>
 
               <div style={styles.menuList}>
-                {SENET_MENU.map((menuItem) => (
-                  <div key={menuItem.id} className="glass-panel" style={styles.menuCard}>
-                    <div style={styles.menuEmoji}>{menuItem.imageEmoji}</div>
-                    <div style={styles.menuInfo}>
-                      <div style={styles.menuName}>{menuItem.name}</div>
-                      <div style={styles.menuDesc}>{menuItem.description}</div>
-                      <div style={styles.menuPrice}>{menuItem.priceKzt.toLocaleString()} ₸</div>
-                    </div>
-                    <button
-                      onClick={() => addToCart(menuItem)}
-                      className="cyber-button"
-                      style={styles.addBtn}
+                {menuItems.map((menuItem) => {
+                  const inCartQty = cart.find((c) => c.id === menuItem.id)?.quantity || 0;
+                  const outOfStock = menuItem.stockQty !== undefined && menuItem.stockQty <= 0;
+                  const atMaxStock = menuItem.stockQty !== undefined && inCartQty >= menuItem.stockQty;
+                  return (
+                    <div
+                      key={menuItem.id}
+                      className="glass-panel"
+                      style={{ ...styles.menuCard, opacity: outOfStock ? 0.55 : 1 }}
                     >
-                      + ADD
-                    </button>
-                  </div>
-                ))}
+                      <div style={styles.menuEmoji}>{menuItem.imageEmoji}</div>
+                      <div style={styles.menuInfo}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span style={styles.menuName}>{menuItem.name}</span>
+                          {menuItem.stockQty !== undefined && (
+                            <span
+                              style={{
+                                fontSize: '10px',
+                                fontWeight: 800,
+                                padding: '2px 6px',
+                                borderRadius: '4px',
+                                backgroundColor: outOfStock
+                                  ? 'rgba(255, 0, 85, 0.22)'
+                                  : menuItem.lowStock
+                                  ? 'rgba(245, 158, 11, 0.22)'
+                                  : 'rgba(0, 255, 136, 0.14)',
+                                color: outOfStock ? '#ff4d88' : menuItem.lowStock ? '#fbbf24' : '#00ff88',
+                              }}
+                            >
+                              {outOfStock
+                                ? 'OUT OF STOCK'
+                                : menuItem.lowStock
+                                ? `LOW: ${menuItem.stockQty} left`
+                                : `${menuItem.stockQty} left`}
+                            </span>
+                          )}
+                        </div>
+                        <div style={styles.menuDesc}>{menuItem.description}</div>
+                        <div style={styles.menuPrice}>{menuItem.priceKzt.toLocaleString()} ₸</div>
+                      </div>
+                      <button
+                        onClick={() => addToCart(menuItem)}
+                        disabled={outOfStock || atMaxStock}
+                        className="cyber-button"
+                        style={{
+                          ...styles.addBtn,
+                          opacity: outOfStock || atMaxStock ? 0.45 : 1,
+                          cursor: outOfStock || atMaxStock ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        {outOfStock ? 'SOLD OUT' : atMaxStock ? 'MAX' : '+ ADD'}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -1474,7 +1620,22 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
           </div>
         )}
 
-        {/* TAB 4: CALL & CHAT WITH ADMIN */}
+        {/* TAB 4: ESPORTS TOURNAMENTS & BRACKETS */}
+        {activeTab === 'tournaments' && (
+          <TournamentsTab
+            serverUrl={serverUrl}
+            username={session.username}
+            onBalanceUpdated={(newBal, notice) => {
+              onUpdateSession?.({ balanceKzt: newBal });
+              if (notice) {
+                setLaunchToast(notice);
+                setTimeout(() => setLaunchToast(null), 4500);
+              }
+            }}
+          />
+        )}
+
+        {/* TAB 5: CALL & CHAT WITH ADMIN */}
         {activeTab === 'admin' && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px', flex: 1, overflow: 'hidden' }}>
             {/* Left: Quick Operator Dispatch */}
@@ -1651,6 +1812,34 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
           </div>
         )}
       </main>
+
+      {/* Self-Service Kaspi QR Top-Up & Promo Voucher Modal */}
+      {showKaspiModal && (
+        <KaspiTopUpModal
+          serverUrl={serverUrl}
+          pcId={pcId}
+          username={session.username}
+          currentBalanceKzt={session.balanceKzt ?? 0}
+          loyalty={loyalty}
+          onClose={() => setShowKaspiModal(false)}
+          onBalanceUpdated={(newBal, notice) => {
+            onUpdateSession?.({ balanceKzt: newBal });
+            if (notice) {
+              setLaunchToast(notice);
+              setTimeout(() => setLaunchToast(null), 4500);
+            }
+          }}
+          onTimeExtended={(newRem, notice) => {
+            setSecondsLeft(newRem);
+            onUpdateSession?.({ remainingSeconds: newRem });
+            if (notice) {
+              setLaunchToast(notice);
+              setTimeout(() => setLaunchToast(null), 4500);
+            }
+          }}
+          onRefreshLoyalty={loadLoyalty}
+        />
+      )}
     </div>
   );
 }
@@ -1845,7 +2034,7 @@ const styles: Record<string, React.CSSProperties> = {
   headerRight: {
     display: 'flex',
     alignItems: 'center',
-    gap: '16px',
+    gap: '10px',
   },
   balanceWidget: {
     display: 'flex',
@@ -1853,7 +2042,7 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'flex-end',
     background: 'rgba(10, 15, 30, 0.7)',
     border: '1px solid var(--border-subtle)',
-    padding: '6px 14px',
+    padding: '6px 12px',
     borderRadius: '8px',
   },
   balanceLabel: {
@@ -1868,8 +2057,8 @@ const styles: Record<string, React.CSSProperties> = {
     color: '#10b981',
   },
   headerBtn: {
-    padding: '10px 16px',
-    fontSize: '12px',
+    padding: '9px 13px',
+    fontSize: '11px',
   },
   navBar: {
     display: 'flex',

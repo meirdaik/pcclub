@@ -1,0 +1,454 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { Trophy, Crown, Users, RefreshCw, Swords } from 'lucide-react';
+import { TournamentItem } from '../types';
+
+interface TournamentsTabProps {
+  serverUrl: string;
+  username: string;
+  onBalanceUpdated: (newBalance: number, notice?: string) => void;
+}
+
+export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }: TournamentsTabProps) {
+  const [tournaments, setTournaments] = useState<TournamentItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [teamName, setTeamName] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const loadTournaments = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`${serverUrl}/api/tournaments`);
+      if (res.ok) {
+        const list: TournamentItem[] = await res.json();
+        setTournaments(list);
+        setSelectedId((prev) => (prev && list.some((t) => t.id === prev) ? prev : list[0]?.id || null));
+      }
+    } catch {
+      // ignore offline error
+    } finally {
+      setLoading(false);
+    }
+  }, [serverUrl]);
+
+  useEffect(() => {
+    loadTournaments();
+  }, [loadTournaments]);
+
+  const selected = tournaments.find((t) => t.id === selectedId) || tournaments[0] || null;
+
+  const handleJoin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !teamName.trim()) return;
+    setJoining(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`${serverUrl}/api/tournaments/${encodeURIComponent(selected.id)}/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          team_name: teamName.trim(),
+          captain_username: username,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const msg = json.detail || `Registered team '${teamName.trim()}'!`;
+        setFeedback({ ok: true, msg });
+        setTeamName('');
+        if (json?.data?.balance_kzt !== undefined && json?.data?.balance_kzt !== null) {
+          onBalanceUpdated(Number(json.data.balance_kzt), `🏆 ${msg}`);
+        }
+        await loadTournaments();
+      } else {
+        setFeedback({ ok: false, msg: json?.detail || json?.error?.message || 'Registration failed.' });
+      }
+    } catch {
+      setFeedback({ ok: false, msg: 'Could not connect to club server.' });
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  return (
+    <div style={styles.container}>
+      {/* Left Cup Selector List */}
+      <div className="glass-panel" style={styles.leftCol}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Trophy size={18} color="#fbbf24" />
+            <span style={styles.colTitle}>CLUB CUPS ({tournaments.length})</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadTournaments}
+            className="cyber-button secondary"
+            style={{ padding: '5px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+          >
+            <RefreshCw size={12} /> Sync
+          </button>
+        </div>
+
+        <div style={styles.cupList}>
+          {loading && tournaments.length === 0 ? (
+            <div style={styles.emptyMsg}>Loading arena tournaments...</div>
+          ) : tournaments.length === 0 ? (
+            <div style={styles.emptyMsg}>No tournaments scheduled right now.</div>
+          ) : (
+            tournaments.map((t) => {
+              const isSel = selected?.id === t.id;
+              const statusColor =
+                t.status === 'LIVE' ? '#00ff88' : t.status === 'COMPLETED' ? '#fbbf24' : '#00f0ff';
+              return (
+                <div
+                  key={t.id}
+                  onClick={() => {
+                    setSelectedId(t.id);
+                    setFeedback(null);
+                  }}
+                  style={{
+                    ...styles.cupCard,
+                    borderColor: isSel ? '#00f0ff' : 'rgba(255,255,255,0.08)',
+                    backgroundColor: isSel ? 'rgba(0, 240, 255, 0.12)' : 'rgba(7, 9, 19, 0.55)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontWeight: 800, color: '#fff', fontSize: '14px' }}>{t.name}</span>
+                    <span
+                      style={{
+                        fontSize: '9px',
+                        fontWeight: 900,
+                        padding: '2px 7px',
+                        borderRadius: '4px',
+                        backgroundColor: `${statusColor}22`,
+                        color: statusColor,
+                      }}
+                    >
+                      {t.status}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '4px' }}>
+                    {t.game} • {t.format} • {t.entries.length}/{t.max_teams} teams
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', fontSize: '12px' }}>
+                    <span style={{ fontFamily: 'var(--font-cyber)', color: '#fbbf24', fontWeight: 800 }}>
+                      🏆 {t.prize_pool_kzt.toLocaleString()} ₸
+                    </span>
+                    <span style={{ color: t.entry_fee_kzt > 0 ? '#cbd5e1' : '#00ff88', fontSize: '11px', fontWeight: 700 }}>
+                      {t.entry_fee_kzt > 0 ? `Entry: ${t.entry_fee_kzt.toLocaleString()} ₸` : 'FREE ENTRY'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Right Tournament Details & Live Bracket */}
+      <div className="glass-panel" style={styles.rightCol}>
+        {!selected ? (
+          <div style={styles.emptyMsg}>Select an arena tournament to view teams and bracket.</div>
+        ) : (
+          <>
+            <div style={styles.heroHeader}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h2 style={styles.heroTitle}>{selected.name}</h2>
+                  <span style={styles.formatPill}>
+                    {selected.game} • {selected.format}
+                  </span>
+                </div>
+                <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '4px' }}>
+                  Single-Elimination LAN Bracket • {selected.entries.length} of {selected.max_teams} slots filled
+                </div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: '10px', color: '#94a3b8', letterSpacing: '1px' }}>PRIZE POOL</div>
+                <div style={{ fontFamily: 'var(--font-cyber)', fontSize: '24px', fontWeight: 900, color: '#fbbf24' }}>
+                  {selected.prize_pool_kzt.toLocaleString()} ₸
+                </div>
+              </div>
+            </div>
+
+            {selected.champion && (
+              <div style={styles.championBanner}>
+                <Crown size={22} color="#fbbf24" />
+                <div>
+                  <div style={{ fontSize: '10px', color: '#fde68a', fontWeight: 800, letterSpacing: '1.5px' }}>
+                    TOURNAMENT CHAMPION
+                  </div>
+                  <div style={{ fontFamily: 'var(--font-cyber)', fontSize: '18px', fontWeight: 900, color: '#fff' }}>
+                    🏆 {selected.champion}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {feedback && (
+              <div
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  border: `1px solid ${feedback.ok ? '#00ff88' : '#ff0055'}`,
+                  backgroundColor: feedback.ok ? 'rgba(0,255,136,0.14)' : 'rgba(255,0,85,0.14)',
+                  color: feedback.ok ? '#6ee7b7' : '#fda4af',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                }}
+              >
+                {feedback.msg}
+              </div>
+            )}
+
+            {/* Join Form during Registration */}
+            {selected.status === 'REGISTRATION' && (
+              <form onSubmit={handleJoin} style={styles.joinBox}>
+                <div style={{ fontSize: '11px', fontFamily: 'var(--font-cyber)', color: '#00f0ff', fontWeight: 800, marginBottom: '8px' }}>
+                  <Swords size={13} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                  REGISTER YOUR TEAM (CAPTAIN: @{username.toUpperCase()})
+                </div>
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <input
+                    type="text"
+                    className="cyber-input"
+                    value={teamName}
+                    onChange={(e) => setTeamName(e.target.value)}
+                    placeholder="Enter squad / team name (e.g. Almaty Falcons)..."
+                    style={{ flex: 1, padding: '10px 14px', fontSize: '13px' }}
+                    required
+                  />
+                  <button
+                    type="submit"
+                    disabled={joining || !teamName.trim()}
+                    className="cyber-button"
+                    style={{ padding: '10px 20px', fontSize: '12px' }}
+                  >
+                    {joining
+                      ? 'JOINING...'
+                      : selected.entry_fee_kzt > 0
+                      ? `🏆 JOIN (${selected.entry_fee_kzt.toLocaleString()} ₸)`
+                      : '🏆 JOIN TOURNAMENT'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Registered Teams Roster */}
+            <div>
+              <div style={styles.subLabel}>
+                <Users size={13} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                REGISTERED TEAMS ({selected.entries.length}/{selected.max_teams})
+              </div>
+              {selected.entries.length === 0 ? (
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '8px' }}>
+                  Be the first squad to register for this cup!
+                </div>
+              ) : (
+                <div style={styles.teamChips}>
+                  {selected.entries.map((entry) => (
+                    <div key={entry.id} style={styles.teamChip}>
+                      <span style={{ color: '#00f0ff', fontWeight: 900 }}>#{entry.seed}</span>
+                      <span style={{ color: '#fff', fontWeight: 700 }}>{entry.team_name}</span>
+                      <span style={{ color: '#94a3b8', fontSize: '11px' }}>@{entry.captain_username}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Live Single-Elimination Bracket */}
+            {selected.bracket && selected.bracket.length > 0 && (
+              <div style={{ marginTop: '6px' }}>
+                <div style={styles.subLabel}>⚔️ LIVE ELIMINATION BRACKET</div>
+                <div style={styles.bracketColumns}>
+                  {selected.bracket.map((round) => (
+                    <div key={round.round_index} style={styles.bracketRound}>
+                      <div style={styles.roundHeader}>{round.round_name}</div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        {round.matches.map((m) => (
+                          <div key={m.id} style={styles.matchBox}>
+                            <div
+                              style={{
+                                ...styles.matchTeam,
+                                color: m.winner && m.winner === m.team_a ? '#00ff88' : '#e2e8f0',
+                                fontWeight: m.winner && m.winner === m.team_a ? 800 : 500,
+                              }}
+                            >
+                              <span>{m.team_a || 'TBD'}</span>
+                              {m.winner && m.winner === m.team_a && <span>✓</span>}
+                            </div>
+                            <div style={{ height: '1px', backgroundColor: 'rgba(255,255,255,0.08)' }} />
+                            <div
+                              style={{
+                                ...styles.matchTeam,
+                                color: m.winner && m.winner === m.team_b ? '#00ff88' : '#e2e8f0',
+                                fontWeight: m.winner && m.winner === m.team_b ? 800 : 500,
+                              }}
+                            >
+                              <span>{m.team_b || (m.status === 'BYE' ? 'BYE' : 'TBD')}</span>
+                              {m.winner && m.winner === m.team_b && <span>✓</span>}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const styles: Record<string, React.CSSProperties> = {
+  container: {
+    width: '100%',
+    height: '100%',
+    display: 'grid',
+    gridTemplateColumns: '340px 1fr',
+    gap: '20px',
+    overflow: 'hidden',
+  },
+  leftCol: {
+    padding: '18px',
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden',
+  },
+  colTitle: {
+    fontFamily: 'var(--font-cyber)',
+    fontSize: '13px',
+    fontWeight: 900,
+    color: '#fbbf24',
+    letterSpacing: '1px',
+  },
+  cupList: {
+    flex: 1,
+    overflowY: 'auto',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+  },
+  cupCard: {
+    padding: '12px 14px',
+    borderRadius: '10px',
+    border: '1px solid',
+    cursor: 'pointer',
+    transition: 'all 0.15s',
+  },
+  rightCol: {
+    padding: '22px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '16px',
+    overflowY: 'auto',
+  },
+  heroHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: '14px',
+    borderBottom: '1px solid rgba(255,255,255,0.08)',
+    gap: '12px',
+  },
+  heroTitle: {
+    margin: 0,
+    fontFamily: 'var(--font-cyber)',
+    fontSize: '20px',
+    fontWeight: 900,
+    color: '#fff',
+  },
+  formatPill: {
+    fontSize: '11px',
+    fontWeight: 800,
+    padding: '3px 9px',
+    borderRadius: '6px',
+    backgroundColor: 'rgba(168, 85, 247, 0.22)',
+    color: '#e0aaff',
+  },
+  championBanner: {
+    padding: '14px 18px',
+    borderRadius: '12px',
+    background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(234, 179, 8, 0.08))',
+    border: '1px solid rgba(251, 191, 36, 0.6)',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '14px',
+  },
+  joinBox: {
+    padding: '14px 16px',
+    borderRadius: '12px',
+    backgroundColor: 'rgba(0, 240, 255, 0.06)',
+    border: '1px solid rgba(0, 240, 255, 0.3)',
+  },
+  subLabel: {
+    fontFamily: 'var(--font-cyber)',
+    fontSize: '11px',
+    fontWeight: 800,
+    color: '#94a3b8',
+    letterSpacing: '1px',
+  },
+  teamChips: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '8px',
+    marginTop: '10px',
+  },
+  teamChip: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '7px',
+    padding: '6px 12px',
+    borderRadius: '8px',
+    backgroundColor: 'rgba(7, 9, 19, 0.7)',
+    border: '1px solid rgba(255,255,255,0.1)',
+    fontSize: '12px',
+  },
+  bracketColumns: {
+    display: 'flex',
+    gap: '16px',
+    overflowX: 'auto',
+    marginTop: '10px',
+    paddingBottom: '6px',
+  },
+  bracketRound: {
+    minWidth: '210px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+  },
+  roundHeader: {
+    fontFamily: 'var(--font-cyber)',
+    fontSize: '11px',
+    fontWeight: 800,
+    color: '#00f0ff',
+    textAlign: 'center',
+    padding: '6px',
+    borderRadius: '6px',
+    backgroundColor: 'rgba(0, 240, 255, 0.1)',
+    border: '1px solid rgba(0, 240, 255, 0.25)',
+  },
+  matchBox: {
+    borderRadius: '8px',
+    backgroundColor: 'rgba(7, 9, 19, 0.8)',
+    border: '1px solid rgba(255,255,255,0.12)',
+    overflow: 'hidden',
+  },
+  matchTeam: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    padding: '8px 12px',
+    fontSize: '12px',
+  },
+  emptyMsg: {
+    textAlign: 'center',
+    color: '#64748b',
+    fontSize: '13px',
+    padding: '36px 16px',
+  },
+};

@@ -77,10 +77,55 @@ export interface CartItem {
 export interface MenuItem {
   id: string;
   name: string;
-  category: 'Drinks' | 'Snacks' | 'Hot Meals' | 'Combos';
+  category: string;
   priceKzt: number;
   imageEmoji: string;
   description: string;
+  stockQty?: number;
+  lowStock?: boolean;
+  inStock?: boolean;
+}
+
+export interface LoyaltyProfile {
+  username: string;
+  balance_kzt: number;
+  tier: string;
+  cashback_pct: number;
+  badge_color: string;
+  lifetime_spend_kzt: number;
+  next_tier: string | null;
+  next_threshold_kzt: number | null;
+  progress_pct: number;
+  total_sessions: number;
+  birth_date?: string | null;
+}
+
+export interface TournamentMatch {
+  id: string;
+  team_a: string | null;
+  team_b: string | null;
+  winner: string | null;
+  status: string;
+}
+
+export interface TournamentRound {
+  round_index: number;
+  round_name: string;
+  matches: TournamentMatch[];
+}
+
+export interface TournamentItem {
+  id: string;
+  name: string;
+  game: string;
+  format: string;
+  entry_fee_kzt: number;
+  prize_pool_kzt: number;
+  max_teams: number;
+  status: 'REGISTRATION' | 'LIVE' | 'COMPLETED' | string;
+  champion?: string | null;
+  entries: Array<{ id: string; team_name: string; captain_username: string; seed: number }>;
+  bracket: TournamentRound[];
 }
 
 export interface SystemStats {
