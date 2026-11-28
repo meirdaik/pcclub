@@ -1,7 +1,34 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Users, UserPlus, Wallet, Search, Ban, CheckCircle, History, X } from 'lucide-react';
+import { Users, UserPlus, Wallet, Search, Ban, CheckCircle, History, X, Crown, ShieldAlert } from 'lucide-react';
 import { api } from '../services/api';
 import { ClubUser, UserTransaction } from '../types';
+
+function getTierBadgeStyle(tier?: string): { bg: string; color: string; icon: string } {
+  const t = (tier || 'Bronze').toLowerCase();
+  if (t.includes('immortal') || t.includes('vip')) {
+    return { bg: 'rgba(236, 72, 153, 0.22)', color: '#f472b6', icon: '👑' };
+  }
+  if (t.includes('gold')) {
+    return { bg: 'rgba(245, 158, 11, 0.22)', color: '#fbbf24', icon: '🥇' };
+  }
+  if (t.includes('silver')) {
+    return { bg: 'rgba(148, 163, 184, 0.25)', color: '#e2e8f0', icon: '🥈' };
+  }
+  return { bg: 'rgba(180, 83, 9, 0.2)', color: '#fdba74', icon: '🥉' };
+}
+
+function isMinorBirthDate(birthDate?: string | null): boolean {
+  if (!birthDate) return false;
+  const parsed = new Date(birthDate);
+  if (Number.isNaN(parsed.getTime())) return false;
+  const today = new Date();
+  let age = today.getFullYear() - parsed.getFullYear();
+  const m = today.getMonth() - parsed.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < parsed.getDate())) {
+    age--;
+  }
+  return age < 18;
+}
 
 interface PlayersModalProps {
   onClose: () => void;
@@ -29,8 +56,10 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
   const [regPhone, setRegPhone] = useState('+77');
   const [regPassword, setRegPassword] = useState('123456');
   const [regFirstName, setRegFirstName] = useState('');
+  const [regBirthDate, setRegBirthDate] = useState('');
   const [regDeposit, setRegDeposit] = useState('2000');
   const [regMethod, setRegMethod] = useState<'CASH' | 'KASPI' | 'CARD'>('KASPI');
+  const [editBirthDate, setEditBirthDate] = useState('');
 
   const loadUsers = useCallback(async (q?: string) => {
     setLoading(true);
@@ -53,14 +82,30 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
   useEffect(() => {
     if (!selected) {
       setTransactions([]);
+      setEditBirthDate('');
       return;
     }
+    setEditBirthDate(selected.birth_date || '');
     setLoadingTx(true);
     api.fetchUserTransactions(selected.id).then((txs) => {
       setTransactions(txs);
       setLoadingTx(false);
     });
-  }, [selected?.id]);
+  }, [selected?.id, selected?.birth_date]);
+
+  const handleSaveBirthDate = async () => {
+    if (!selected) return;
+    setSubmitting(true);
+    const ok = await api.updateUserBirthDate(selected.id, editBirthDate || null);
+    setSubmitting(false);
+    if (ok) {
+      onNotify('success', `Updated DOB for @${selected.username} (KZ 22:00 curfew compliance)`);
+      await loadUsers(search);
+      onUpdated?.();
+    } else {
+      onNotify('error', 'Failed to save birth date');
+    }
+  };
 
   const handleTopUp = async (amountOverride?: number) => {
     if (!selected) return;
@@ -92,6 +137,7 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
       phone: regPhone.trim(),
       password: regPassword,
       first_name: regFirstName.trim() || undefined,
+      birth_date: regBirthDate || undefined,
       initial_balance_kzt: Math.max(0, Number(regDeposit) || 0),
       payment_method: regMethod,
     });
@@ -102,6 +148,7 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
       setRegUsername('');
       setRegPhone('+77');
       setRegFirstName('');
+      setRegBirthDate('');
       await loadUsers('');
       setSelected(res.user);
       onUpdated?.();
@@ -229,6 +276,16 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
                   <option value="CARD">Bank Card POS</option>
                 </select>
               </div>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label style={styles.fieldLabel}>BIRTH DATE (OPTIONAL — KZ 22:00 MINOR CURFEW COMPLIANCE)</label>
+                <input
+                  type="date"
+                  className="cyber-input"
+                  value={regBirthDate}
+                  onChange={(e) => setRegBirthDate(e.target.value)}
+                  style={styles.fullInput}
+                />
+              </div>
             </div>
             <button type="submit" disabled={submitting} className="cyber-button" style={{ padding: '12px', fontSize: '13px', marginTop: '8px' }}>
               {submitting ? 'CREATING ACCOUNT...' : '✓ REGISTER PLAYER & DEPOSIT FUNDS'}
@@ -257,6 +314,8 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
                 ) : (
                   users.map((u) => {
                     const isSel = selected?.id === u.id;
+                    const tierStyle = getTierBadgeStyle(u.loyalty_tier);
+                    const minor = isMinorBirthDate(u.birth_date);
                     return (
                       <div
                         key={u.id}
@@ -268,16 +327,35 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
                         }}
                       >
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                             <span style={{ fontWeight: 800, color: u.is_blocked ? '#ff4d88' : '#fff', fontSize: '14px' }}>
                               @{u.username}
                             </span>
                             {u.role === 'admin' && <span style={styles.adminPill}>ADMIN</span>}
                             {u.active_pc && <span style={styles.seatedPill}>{u.active_pc}</span>}
                             {u.is_blocked && <span style={styles.blockedPill}>BLOCKED</span>}
+                            {minor && (
+                              <span style={{ ...styles.blockedPill, backgroundColor: 'rgba(245,158,11,0.22)', color: '#fbbf24' }}>
+                                MINOR &lt;18
+                              </span>
+                            )}
                           </div>
-                          <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
-                            {u.phone} • {u.total_sessions} sessions
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#94a3b8', marginTop: '3px', flexWrap: 'wrap' }}>
+                            <span>{u.phone}</span>
+                            <span>•</span>
+                            <span
+                              style={{
+                                fontSize: '9px',
+                                fontWeight: 800,
+                                padding: '1px 5px',
+                                borderRadius: '4px',
+                                backgroundColor: tierStyle.bg,
+                                color: tierStyle.color,
+                              }}
+                            >
+                              {tierStyle.icon} {u.loyalty_tier || 'Bronze'}
+                              {(u.cashback_pct || 0) > 0 ? ` +${u.cashback_pct}%` : ''}
+                            </span>
                           </div>
                         </div>
                         <div className="font-orbitron" style={{ fontWeight: 900, color: '#00ff88', fontSize: '14px', flexShrink: 0 }}>
@@ -298,16 +376,56 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
                 <>
                   <div style={styles.profileCard}>
                     <div>
-                      <div style={{ fontSize: '18px', fontWeight: 900, color: '#fff' }}>
-                        @{selected.username}{' '}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '18px', fontWeight: 900, color: '#fff' }}>@{selected.username}</span>
                         {selected.first_name && (
                           <span style={{ fontSize: '13px', fontWeight: 400, color: '#94a3b8' }}>
                             ({selected.first_name} {selected.last_name || ''})
                           </span>
                         )}
+                        {(() => {
+                          const ts = getTierBadgeStyle(selected.loyalty_tier);
+                          return (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                fontSize: '10px',
+                                fontWeight: 800,
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                backgroundColor: ts.bg,
+                                color: ts.color,
+                                border: `1px solid ${ts.color}44`,
+                              }}
+                            >
+                              <Crown size={11} /> {selected.loyalty_tier || 'Bronze'}
+                              {(selected.cashback_pct || 0) > 0 ? ` (${selected.cashback_pct}% Cashback)` : ''}
+                            </span>
+                          );
+                        })()}
+                        {isMinorBirthDate(selected.birth_date) && (
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              fontSize: '10px',
+                              fontWeight: 800,
+                              padding: '2px 8px',
+                              borderRadius: '6px',
+                              backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                              color: '#fbbf24',
+                              border: '1px solid rgba(245, 158, 11, 0.45)',
+                            }}
+                          >
+                            <ShieldAlert size={11} /> MINOR — 22:00 CURFEW
+                          </span>
+                        )}
                       </div>
-                      <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px' }}>
-                        {selected.phone} {selected.active_pc ? `• Currently playing at ${selected.active_pc}` : '• Not seated'}
+                      <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '4px' }}>
+                        {selected.phone} {selected.active_pc ? `• Currently playing at ${selected.active_pc}` : '• Not seated'} • {selected.total_sessions} sessions
                       </div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
@@ -315,6 +433,31 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
                       <div className="font-orbitron" style={{ fontSize: '26px', fontWeight: 900, color: '#00ff88' }}>
                         {selected.balance_kzt.toLocaleString()} ₸
                       </div>
+                    </div>
+                  </div>
+
+                  {/* KZ Curfew DOB Verification Bar */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '10px 14px', borderRadius: '10px', backgroundColor: 'rgba(7,9,19,0.5)', border: '1px solid var(--border-subtle)', flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 700 }}>
+                      🛡️ KZ 22:00 CURFEW BIRTH DATE:
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <input
+                        type="date"
+                        className="cyber-input"
+                        value={editBirthDate}
+                        onChange={(e) => setEditBirthDate(e.target.value)}
+                        style={{ padding: '5px 8px', fontSize: '12px' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={handleSaveBirthDate}
+                        className="cyber-button secondary"
+                        style={{ padding: '6px 12px', fontSize: '11px' }}
+                      >
+                        SAVE DOB
+                      </button>
                     </div>
                   </div>
 

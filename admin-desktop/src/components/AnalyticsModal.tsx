@@ -1,29 +1,81 @@
 import React, { useState, useEffect } from 'react';
-import { BarChart3, TrendingUp, ShoppingBag, Users, Receipt, RefreshCw, X } from 'lucide-react';
+import { BarChart3, TrendingUp, ShoppingBag, Users, Receipt, RefreshCw, X, ShieldAlert, Zap, Lock, ScrollText } from 'lucide-react';
 import { api } from '../services/api';
-import { CashierShift, ClubAnalytics } from '../types';
+import { AuditLogItem, CashierShift, ClubAnalytics, MinorCurfewStatus } from '../types';
 
 interface AnalyticsModalProps {
   onClose: () => void;
+  onNotify?: (type: 'success' | 'error' | 'info' | 'warning', message: string) => void;
+  onRefresh?: () => void;
 }
 
-export default function AnalyticsModal({ onClose }: AnalyticsModalProps) {
+export default function AnalyticsModal({ onClose, onNotify, onRefresh }: AnalyticsModalProps) {
   const [analytics, setAnalytics] = useState<ClubAnalytics | null>(null);
   const [shifts, setShifts] = useState<CashierShift[]>([]);
-  const [tab, setTab] = useState<'overview' | 'shifts' | 'ledger'>('overview');
+  const [curfew, setCurfew] = useState<MinorCurfewStatus | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [tab, setTab] = useState<'overview' | 'shifts' | 'ledger' | 'audit'>('overview');
   const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState(false);
 
   const loadAll = async () => {
     setLoading(true);
-    const [a, s] = await Promise.all([api.fetchAnalytics(), api.fetchShifts()]);
+    const [a, s, c, logs] = await Promise.all([
+      api.fetchAnalytics(),
+      api.fetchShifts(),
+      api.fetchCurfewStatus(),
+      api.fetchAuditLogs(),
+    ]);
     setAnalytics(a);
     setShifts(s);
+    setCurfew(c);
+    setAuditLogs(logs);
     setLoading(false);
   };
 
   useEffect(() => {
     loadAll();
   }, []);
+
+  const handleEnforceCurfew = async () => {
+    setBusyAction(true);
+    const res = await api.enforceCurfew();
+    setBusyAction(false);
+    if (res.ok) {
+      onNotify?.('warning', res.detail || 'KZ 22:00 curfew check executed');
+      loadAll();
+      onRefresh?.();
+    } else {
+      onNotify?.('error', res.detail || 'Failed to enforce curfew');
+    }
+  };
+
+  const handleBulkWake = async () => {
+    setBusyAction(true);
+    const res = await api.bulkWakeOffline();
+    setBusyAction(false);
+    if (res.ok) {
+      onNotify?.('info', res.detail || 'Wake-on-LAN dispatched to offline PCs');
+      loadAll();
+      onRefresh?.();
+    } else {
+      onNotify?.('error', res.detail || 'Bulk WoL failed');
+    }
+  };
+
+  const handleBulkLockAll = async () => {
+    if (!confirm('EMERGENCY LOCK ALL active PC stations immediately?')) return;
+    setBusyAction(true);
+    const res = await api.bulkLockAll();
+    setBusyAction(false);
+    if (res.ok) {
+      onNotify?.('warning', res.detail || 'All active stations locked');
+      loadAll();
+      onRefresh?.();
+    } else {
+      onNotify?.('error', res.detail || 'Bulk lock failed');
+    }
+  };
 
   const totalRev = analytics?.totals.all_time_revenue_kzt || 0;
   const sessionShare =
@@ -62,10 +114,11 @@ export default function AnalyticsModal({ onClose }: AnalyticsModalProps) {
             { id: 'overview', label: '📊 REVENUE & OCCUPANCY' },
             { id: 'shifts', label: `🧾 Z-REPORT SHIFTS (${shifts.length})` },
             { id: 'ledger', label: `💳 RECENT LEDGER (${analytics?.recent_transactions.length || 0})` },
+            { id: 'audit', label: `📜 AUDIT & COMPLIANCE (${auditLogs.length})` },
           ].map((t) => (
             <button
               key={t.id}
-              onClick={() => setTab(t.id as 'overview' | 'shifts' | 'ledger')}
+              onClick={() => setTab(t.id as 'overview' | 'shifts' | 'ledger' | 'audit')}
               style={{
                 ...styles.tabBtn,
                 borderBottomColor: tab === t.id ? '#00f0ff' : 'transparent',
@@ -219,6 +272,80 @@ export default function AnalyticsModal({ onClose }: AnalyticsModalProps) {
                   )}
                 </div>
               </div>
+
+              {/* KZ 22:00 Minor Curfew Shield & Bulk Arena Actions */}
+              <div style={styles.twoCol}>
+                <div style={{ ...styles.panel, borderColor: curfew?.curfew_active ? 'rgba(245, 158, 11, 0.5)' : 'var(--border-subtle)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <div style={{ ...styles.panelTitle, display: 'flex', alignItems: 'center', gap: '6px', color: '#fbbf24' }}>
+                      <ShieldAlert size={14} /> KZ 22:00 MINOR CURFEW SHIELD
+                    </div>
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        padding: '2px 8px',
+                        borderRadius: '4px',
+                        backgroundColor: curfew?.curfew_active ? 'rgba(255,0,85,0.22)' : 'rgba(0,255,136,0.18)',
+                        color: curfew?.curfew_active ? '#ff4d88' : '#00ff88',
+                      }}
+                    >
+                      {curfew?.curfew_active ? 'CURFEW ACTIVE' : 'DAYTIME — COMPLIANT'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#cbd5e1', lineHeight: 1.6 }}>
+                    <div>
+                      Club Local Time ({curfew?.timezone || 'Asia/Almaty'}):{' '}
+                      <strong className="font-orbitron" style={{ color: '#fff' }}>{curfew?.club_local_time || '--:--'}</strong>{' '}
+                      (Window: {curfew?.curfew_window || '22:00–06:00'})
+                    </div>
+                    <div style={{ color: '#94a3b8', marginTop: '4px' }}>
+                      Registered Minors (&lt;18): <strong style={{ color: '#fff' }}>{curfew?.total_registered_minors ?? 0}</strong> •
+                      Currently Seated: <strong style={{ color: (curfew?.seated_minors.length || 0) > 0 ? '#fbbf24' : '#00ff88' }}>
+                        {curfew?.seated_minors.length ?? 0}
+                      </strong>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={handleEnforceCurfew}
+                    className="cyber-button"
+                    style={{ marginTop: '12px', width: '100%', padding: '9px', fontSize: '11px', background: 'linear-gradient(135deg, #f59e0b, #ef4444)' }}
+                  >
+                    🛡️ ENFORCE 22:00 CURFEW (LOCK SEATED MINORS)
+                  </button>
+                </div>
+
+                <div style={styles.panel}>
+                  <div style={{ ...styles.panelTitle, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Zap size={14} /> BULK ARENA OPERATIONS
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '8px', marginBottom: '12px' }}>
+                    Club-wide power & security commands logged automatically to the immutable cashier audit trail.
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={handleBulkWake}
+                      className="cyber-button secondary"
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '9px', fontSize: '11px', color: '#00f0ff', borderColor: 'rgba(0,240,255,0.4)' }}
+                    >
+                      <Zap size={13} /> WAKE ALL OFFLINE PCs (WAKE-ON-LAN)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={handleBulkLockAll}
+                      className="cyber-button danger"
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '9px', fontSize: '11px' }}
+                    >
+                      <Lock size={13} /> EMERGENCY LOCK ALL ACTIVE STATIONS
+                    </button>
+                  </div>
+                </div>
+              </div>
             </>
           ) : tab === 'shifts' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -261,7 +388,7 @@ export default function AnalyticsModal({ onClose }: AnalyticsModalProps) {
                 </div>
               ))}
             </div>
-          ) : (
+          ) : tab === 'ledger' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {analytics.recent_transactions.length === 0 ? (
                 <div style={{ textAlign: 'center', color: '#64748b', padding: '40px' }}>No transactions yet.</div>
@@ -286,6 +413,72 @@ export default function AnalyticsModal({ onClose }: AnalyticsModalProps) {
                     >
                       {tx.amount_kzt >= 0 ? '+' : ''}
                       {tx.amount_kzt.toLocaleString()} ₸
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ ...styles.panel, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#cbd5e1' }}>
+                  <ScrollText size={16} color="#00f0ff" />
+                  <span>
+                    Immutable security & cashier audit log ({auditLogs.length} events) • KZ Curfew ({curfew?.club_local_time || '--:--'})
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={handleEnforceCurfew}
+                    className="cyber-button secondary"
+                    style={{ padding: '6px 10px', fontSize: '11px', color: '#fbbf24', borderColor: 'rgba(245,158,11,0.4)' }}
+                  >
+                    🛡️ Enforce Curfew
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={handleBulkWake}
+                    className="cyber-button secondary"
+                    style={{ padding: '6px 10px', fontSize: '11px' }}
+                  >
+                    ⚡ Wake Offline
+                  </button>
+                </div>
+              </div>
+
+              {auditLogs.length === 0 ? (
+                <div style={{ textAlign: 'center', color: '#64748b', padding: '40px' }}>
+                  No audit events logged yet. Actions like deposits, promos, restocks, and curfew enforcement appear here.
+                </div>
+              ) : (
+                auditLogs.map((log) => (
+                  <div key={log.id} style={styles.miniRow}>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            fontSize: '10px',
+                            fontWeight: 800,
+                            padding: '2px 7px',
+                            borderRadius: '4px',
+                            backgroundColor: 'rgba(0, 240, 255, 0.16)',
+                            color: '#00f0ff',
+                          }}
+                        >
+                          {log.action}
+                        </span>
+                        <span style={{ fontSize: '13px', fontWeight: 700, color: '#fff' }}>{log.target}</span>
+                        <span style={{ fontSize: '11px', color: '#94a3b8' }}>by {log.actor}</span>
+                      </div>
+                      {log.details && (
+                        <div style={{ fontSize: '12px', color: '#cbd5e1', marginTop: '3px' }}>{log.details}</div>
+                      )}
+                    </div>
+                    <span style={{ fontSize: '11px', color: '#64748b', flexShrink: 0 }}>
+                      {log.created_at ? new Date(log.created_at).toLocaleString() : ''}
                     </span>
                   </div>
                 ))

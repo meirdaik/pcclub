@@ -1,4 +1,16 @@
-import { CashierShift, ClubAnalytics, ClubPc, ClubUser, Tariff, UserTransaction } from '../types';
+import {
+  AuditLogItem,
+  BarProductItem,
+  CashierShift,
+  ClubAnalytics,
+  ClubPc,
+  ClubUser,
+  MinorCurfewStatus,
+  PromoCodeItem,
+  Tariff,
+  TournamentItem,
+  UserTransaction,
+} from '../types';
 import { getAdminConfig } from './config';
 
 class AdminApiClient {
@@ -463,6 +475,7 @@ class AdminApiClient {
     password: string;
     first_name?: string;
     last_name?: string;
+    birth_date?: string;
     initial_balance_kzt: number;
     payment_method: string;
   }): Promise<{ ok: boolean; user?: ClubUser; detail?: string }> {
@@ -557,6 +570,199 @@ class AdminApiClient {
       method: 'DELETE',
     });
     return res.ok;
+  }
+
+  // --- Phase 2: Promos, Bar Inventory POS, Curfew, Tournaments, Audit, Bulk ---
+
+  async fetchPromos(): Promise<PromoCodeItem[]> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/promos`);
+      return res.ok ? res.json() : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async createPromo(payload: {
+    code: string;
+    reward_type: 'BONUS_KZT' | 'BONUS_MINUTES';
+    value: number;
+    max_uses: number;
+    expires_days?: number;
+  }): Promise<{ ok: boolean; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/promos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, detail: data?.detail || data?.error?.message };
+  }
+
+  async deactivatePromo(promoId: string): Promise<boolean> {
+    const res = await fetch(`${this.baseUrl}/api/admin/promos/${encodeURIComponent(promoId)}`, {
+      method: 'DELETE',
+    });
+    return res.ok;
+  }
+
+  async fetchBarProducts(): Promise<BarProductItem[]> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/bar/products`);
+      return res.ok ? res.json() : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async createBarProduct(payload: {
+    name: string;
+    category: string;
+    price_kzt: number;
+    stock_qty: number;
+    low_stock_threshold: number;
+    emoji: string;
+    description: string;
+  }): Promise<{ ok: boolean; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/bar/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, detail: data?.detail || data?.error?.message };
+  }
+
+  async restockBarProduct(productId: string, deltaQty: number): Promise<{ ok: boolean; stock_qty?: number; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/bar/products/${encodeURIComponent(productId)}/restock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delta_qty: deltaQty }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, stock_qty: data?.stock_qty, detail: data?.detail };
+  }
+
+  async updateBarProduct(productId: string, payload: Partial<BarProductItem>): Promise<boolean> {
+    const res = await fetch(`${this.baseUrl}/api/admin/bar/products/${encodeURIComponent(productId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  }
+
+  async fetchCurfewStatus(): Promise<MinorCurfewStatus | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/compliance/minors`);
+      return res.ok ? res.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async enforceCurfew(): Promise<{ ok: boolean; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/compliance/enforce-curfew`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, detail: data?.detail };
+  }
+
+  async updateUserBirthDate(userId: string, birthDate: string | null): Promise<boolean> {
+    const res = await fetch(`${this.baseUrl}/api/admin/users/${encodeURIComponent(userId)}/birth-date`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ birth_date: birthDate || null }),
+    });
+    return res.ok;
+  }
+
+  async fetchTournaments(): Promise<TournamentItem[]> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/tournaments`);
+      return res.ok ? res.json() : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async createTournament(payload: {
+    name: string;
+    game: string;
+    format: string;
+    entry_fee_kzt: number;
+    prize_pool_kzt: number;
+    max_teams: number;
+  }): Promise<boolean> {
+    const res = await fetch(`${this.baseUrl}/api/admin/tournaments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  }
+
+  async registerTournamentTeam(
+    tournamentId: string,
+    teamName: string,
+    captainUsername: string,
+  ): Promise<{ ok: boolean; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/tournaments/${encodeURIComponent(tournamentId)}/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ team_name: teamName, captain_username: captainUsername }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, detail: data?.detail || data?.error?.message };
+  }
+
+  async startTournament(tournamentId: string): Promise<{ ok: boolean; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/tournaments/${encodeURIComponent(tournamentId)}/start`, {
+      method: 'POST',
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, detail: data?.detail || data?.error?.message };
+  }
+
+  async advanceTournamentMatch(
+    tournamentId: string,
+    matchId: string,
+    winner: string,
+  ): Promise<{ ok: boolean; champion?: string | null; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/tournaments/${encodeURIComponent(tournamentId)}/advance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ match_id: matchId, winner }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, champion: data?.champion, detail: data?.detail || data?.error?.message };
+  }
+
+  async deleteTournament(tournamentId: string): Promise<boolean> {
+    const res = await fetch(`${this.baseUrl}/api/admin/tournaments/${encodeURIComponent(tournamentId)}`, {
+      method: 'DELETE',
+    });
+    return res.ok;
+  }
+
+  async fetchAuditLogs(): Promise<AuditLogItem[]> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/audit-logs`);
+      return res.ok ? res.json() : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async bulkWakeOffline(): Promise<{ ok: boolean; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/bulk/wake-offline`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, detail: data?.detail };
+  }
+
+  async bulkLockAll(): Promise<{ ok: boolean; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/bulk/lock-all`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, detail: data?.detail };
   }
 }
 

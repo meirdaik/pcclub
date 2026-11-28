@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { ClubPc, Tariff } from './types';
+import { ClubPc, MinorCurfewStatus, Tariff } from './types';
 import { initAdminConfig, getAdminConfig } from './services/config';
 import { api } from './services/api';
 import HeaderBar from './components/HeaderBar';
@@ -13,12 +13,17 @@ import BroadcastModal from './components/BroadcastModal';
 import PlayersModal from './components/PlayersModal';
 import TariffsModal from './components/TariffsModal';
 import AnalyticsModal from './components/AnalyticsModal';
+import PromosModal from './components/PromosModal';
+import InventoryModal from './components/InventoryModal';
+import TournamentsModal from './components/TournamentsModal';
 import ToastContainer, { ToastItem } from './components/ToastContainer';
 
 export default function App() {
   const [pcs, setPcs] = useState<ClubPc[]>([]);
   const [tariffs, setTariffs] = useState<Tariff[]>([]);
   const [pendingOrdersCount, setPendingOrdersCount] = useState<number>(0);
+  const [lowStockCount, setLowStockCount] = useState<number>(0);
+  const [curfewStatus, setCurfewStatus] = useState<MinorCurfewStatus | null>(null);
   const [activeShiftRevenue, setActiveShiftRevenue] = useState<number>(0);
   const [isConnected, setIsConnected] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -40,6 +45,9 @@ export default function App() {
   const [isPlayersOpen, setIsPlayersOpen] = useState<boolean>(false);
   const [isTariffsOpen, setIsTariffsOpen] = useState<boolean>(false);
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState<boolean>(false);
+  const [isPromosOpen, setIsPromosOpen] = useState<boolean>(false);
+  const [isInventoryOpen, setIsInventoryOpen] = useState<boolean>(false);
+  const [isTournamentsOpen, setIsTournamentsOpen] = useState<boolean>(false);
 
   const notify = useCallback((type: ToastItem['type'], message: string) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -76,11 +84,13 @@ export default function App() {
 
   const loadData = useCallback(async () => {
     try {
-      const [pcList, tariffList, ordersList, shiftData] = await Promise.all([
+      const [pcList, tariffList, ordersList, shiftData, barList, curfewData] = await Promise.all([
         api.fetchPcs(),
         api.fetchTariffs().catch(() => []),
         api.fetchOrders().catch(() => []),
         api.fetchShiftCurrent().catch(() => null),
+        api.fetchBarProducts().catch(() => []),
+        api.fetchCurfewStatus().catch(() => null),
       ]);
       setPcs(pcList);
       if (tariffList.length > 0) setTariffs(tariffList);
@@ -88,6 +98,10 @@ export default function App() {
         const pending = ordersList.filter((o: any) => o.status === 'PENDING').length;
         setPendingOrdersCount(pending);
       }
+      if (Array.isArray(barList)) {
+        setLowStockCount(barList.filter((p) => p.low_stock).length);
+      }
+      if (curfewData) setCurfewStatus(curfewData);
       if (shiftData && typeof shiftData.total_revenue_kzt === 'number') {
         setActiveShiftRevenue(shiftData.total_revenue_kzt);
       }
@@ -132,6 +146,9 @@ export default function App() {
         setIsPlayersOpen(false);
         setIsTariffsOpen(false);
         setIsAnalyticsOpen(false);
+        setIsPromosOpen(false);
+        setIsInventoryOpen(false);
+        setIsTournamentsOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -338,8 +355,14 @@ export default function App() {
         onOpenPlayers={() => setIsPlayersOpen(true)}
         onOpenTariffs={() => setIsTariffsOpen(true)}
         onOpenAnalytics={() => setIsAnalyticsOpen(true)}
+        onOpenPromos={() => setIsPromosOpen(true)}
+        onOpenInventory={() => setIsInventoryOpen(true)}
+        onOpenTournaments={() => setIsTournamentsOpen(true)}
         alertCount={alertPcs.length}
         pendingOrdersCount={pendingOrdersCount}
+        lowStockCount={lowStockCount}
+        curfewActive={Boolean(curfewStatus?.curfew_active)}
+        seatedMinorsCount={curfewStatus?.seated_minors?.length || 0}
         activeShiftRevenue={activeShiftRevenue}
         viewMode={viewMode}
         setViewMode={setViewMode}
@@ -489,7 +512,17 @@ export default function App() {
         <TariffsModal onClose={() => setIsTariffsOpen(false)} onNotify={notify} onUpdated={loadData} />
       )}
 
-      {isAnalyticsOpen && <AnalyticsModal onClose={() => setIsAnalyticsOpen(false)} />}
+      {isAnalyticsOpen && (
+        <AnalyticsModal onClose={() => setIsAnalyticsOpen(false)} onNotify={notify} onRefresh={loadData} />
+      )}
+
+      {isPromosOpen && <PromosModal onClose={() => setIsPromosOpen(false)} onNotify={notify} />}
+
+      {isInventoryOpen && (
+        <InventoryModal onClose={() => setIsInventoryOpen(false)} onNotify={notify} onUpdated={loadData} />
+      )}
+
+      {isTournamentsOpen && <TournamentsModal onClose={() => setIsTournamentsOpen(false)} onNotify={notify} />}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

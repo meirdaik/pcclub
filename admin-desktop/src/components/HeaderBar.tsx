@@ -10,6 +10,10 @@ import {
   BarChart3,
   LayoutGrid,
   Map,
+  Ticket,
+  Package,
+  Trophy,
+  ShieldAlert,
 } from 'lucide-react';
 import { ClubPc } from '../types';
 import { getAdminConfig } from '../services/config';
@@ -26,8 +30,14 @@ interface HeaderBarProps {
   onOpenPlayers: () => void;
   onOpenTariffs: () => void;
   onOpenAnalytics: () => void;
+  onOpenPromos: () => void;
+  onOpenInventory: () => void;
+  onOpenTournaments: () => void;
   alertCount: number;
   pendingOrdersCount?: number;
+  lowStockCount?: number;
+  curfewActive?: boolean;
+  seatedMinorsCount?: number;
   activeShiftRevenue?: number;
   viewMode: 'grid' | 'map';
   setViewMode: (m: 'grid' | 'map') => void;
@@ -51,8 +61,14 @@ export default function HeaderBar({
   onOpenPlayers,
   onOpenTariffs,
   onOpenAnalytics,
+  onOpenPromos,
+  onOpenInventory,
+  onOpenTournaments,
   alertCount,
   pendingOrdersCount = 0,
+  lowStockCount = 0,
+  curfewActive = false,
+  seatedMinorsCount = 0,
   activeShiftRevenue = 0,
   viewMode,
   setViewMode,
@@ -141,6 +157,24 @@ export default function HeaderBar({
           >
             💵 Shift: <strong className="font-orbitron" style={{ color: '#00ff88' }}>{activeShiftRevenue.toLocaleString()} ₸</strong>
           </button>
+
+          <button
+            onClick={onOpenAnalytics}
+            style={{
+              ...styles.revenuePill,
+              backgroundColor: curfewActive ? 'rgba(255, 0, 85, 0.14)' : 'rgba(245, 158, 11, 0.08)',
+              borderColor: curfewActive ? 'rgba(255, 0, 85, 0.45)' : 'rgba(245, 158, 11, 0.3)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+            }}
+            title="Kazakhstan 22:00 Minor Curfew Shield & Compliance Audit"
+          >
+            <ShieldAlert size={13} color={curfewActive ? '#ff4d88' : '#fbbf24'} />
+            <span style={{ fontSize: '11px', fontWeight: 700, color: curfewActive ? '#ff4d88' : '#fbbf24' }}>
+              {curfewActive ? `CURFEW (${seatedMinorsCount} minors)` : 'KZ 22:00 Shield'}
+            </span>
+          </button>
         </div>
 
         {/* Right Utility Group */}
@@ -155,11 +189,32 @@ export default function HeaderBar({
             <Users size={13} /> Players
           </button>
 
+          <button onClick={onOpenPromos} className="cyber-button secondary" style={styles.toolBtn} title="Promo Codes & Bonus Vouchers">
+            <Ticket size={13} /> Promos
+          </button>
+
+          <button onClick={onOpenTournaments} className="cyber-button secondary" style={styles.toolBtn} title="Esports Tournaments & Live Brackets">
+            <Trophy size={13} /> Cups
+          </button>
+
+          <button
+            onClick={onOpenInventory}
+            className="cyber-button secondary"
+            style={{
+              ...styles.toolBtn,
+              borderColor: lowStockCount > 0 ? '#f59e0b' : undefined,
+              color: lowStockCount > 0 ? '#fbbf24' : undefined,
+            }}
+            title="Bar POS Inventory & Restock"
+          >
+            <Package size={13} /> Stock {lowStockCount > 0 ? `(${lowStockCount}!)` : ''}
+          </button>
+
           <button onClick={onOpenTariffs} className="cyber-button secondary" style={styles.toolBtn} title="Manage Tariffs & Time Packages">
             <Tag size={13} /> Tariffs
           </button>
 
-          <button onClick={onOpenAnalytics} className="cyber-button secondary" style={styles.toolBtn} title="Live Analytics & Shift History">
+          <button onClick={onOpenAnalytics} className="cyber-button secondary" style={styles.toolBtn} title="Live Analytics, Curfew & Audit Log">
             <BarChart3 size={13} /> Analytics
           </button>
 

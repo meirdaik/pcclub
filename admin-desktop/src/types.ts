@@ -118,7 +118,10 @@ export interface ClubUser {
   email?: string | null;
   first_name?: string | null;
   last_name?: string | null;
+  birth_date?: string | null;
   balance_kzt: number;
+  loyalty_tier?: string;
+  cashback_pct?: number;
   role: string;
   is_blocked: boolean;
   identity_status?: string;
@@ -160,6 +163,78 @@ export interface ClubAnalytics {
   top_snacks: Array<{ name: string; quantity: number; revenue_kzt: number }>;
   top_players: Array<{ id: string; username: string; balance_kzt: number }>;
   recent_transactions: UserTransaction[];
+}
+
+export interface PromoCodeItem {
+  id: string;
+  code: string;
+  reward_type: 'BONUS_KZT' | 'BONUS_MINUTES' | string;
+  value: number;
+  max_uses: number;
+  used_count: number;
+  expires_at?: string | null;
+  is_active: boolean;
+  created_at?: string | null;
+}
+
+export interface BarProductItem {
+  id: string;
+  name: string;
+  category: string;
+  price_kzt: number;
+  stock_qty: number;
+  low_stock_threshold: number;
+  low_stock: boolean;
+  emoji: string;
+  description: string;
+  is_active: boolean;
+}
+
+export interface TournamentMatch {
+  id: string;
+  team_a: string | null;
+  team_b: string | null;
+  winner: string | null;
+  status: 'READY' | 'PENDING' | 'BYE' | 'COMPLETED' | string;
+}
+
+export interface TournamentRound {
+  round_index: number;
+  round_name: string;
+  matches: TournamentMatch[];
+}
+
+export interface TournamentItem {
+  id: string;
+  name: string;
+  game: string;
+  format: string;
+  entry_fee_kzt: number;
+  prize_pool_kzt: number;
+  max_teams: number;
+  status: 'REGISTRATION' | 'LIVE' | 'COMPLETED' | string;
+  champion?: string | null;
+  entries: Array<{ id: string; team_name: string; captain_username: string; seed: number }>;
+  bracket: TournamentRound[];
+  created_at?: string | null;
+}
+
+export interface MinorCurfewStatus {
+  timezone: string;
+  club_local_time: string;
+  curfew_window: string;
+  curfew_active: boolean;
+  total_registered_minors: number;
+  seated_minors: Array<{ user_id: string; username: string; birth_date: string; pc_label: string | null; pc_id: string | null }>;
+}
+
+export interface AuditLogItem {
+  id: string;
+  actor: string;
+  action: string;
+  target: string;
+  details: string;
+  created_at?: string | null;
 }
 
 export interface AdminElectronAPI {
