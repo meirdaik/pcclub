@@ -317,8 +317,8 @@ export default function KaspiTopUpModal({
                 value={promoCode}
                 onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
                 className="cyber-input"
-                placeholder="e.g. WELCOME500 or FREE30MIN"
-                style={{ padding: '12px', fontSize: '15px', fontFamily: 'var(--font-cyber)', letterSpacing: '1.5px', textTransform: 'uppercase' }}
+                placeholder="Enter code (e.g. WELCOME500)"
+                style={{ padding: '11px 12px', fontSize: '13px', fontFamily: 'var(--font-cyber)', letterSpacing: '0.8px', textTransform: 'uppercase' }}
               />
               <button
                 type="submit"

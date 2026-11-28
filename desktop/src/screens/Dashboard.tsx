@@ -938,7 +938,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
             }}
             title="Self-Service Kaspi QR Wallet Top-Up & Promo Vouchers"
           >
-            <CreditCard size={13} /> KASPI TOP-UP
+            <CreditCard size={13} /> KASPI QR
           </button>
 
           <button
@@ -1000,7 +1000,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
             style={styles.headerBtn}
             title="Minimize SENET to desktop with floating mini session timer"
           >
-            💻 DESKTOP / HUD
+            💻 HUD
           </button>
 
           <button
@@ -1100,7 +1100,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
           className={`cyber-button ${activeTab === 'browser' ? '' : 'secondary'}`}
           style={styles.tabButton}
         >
-          🌐 IN-APP BROWSER (RUNS INSIDE)
+          🌐 IN-APP BROWSER
         </button>
         <button
           onClick={() => setActiveTab('bar')}
@@ -1859,12 +1859,14 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: '14px 24px',
+    padding: '10px 18px',
+    gap: '12px',
   },
   brandGroup: {
     display: 'flex',
     alignItems: 'center',
-    gap: '14px',
+    gap: '10px',
+    flexShrink: 0,
   },
   senetLogoBadge: {
     display: 'flex',
@@ -1873,13 +1875,14 @@ const styles: Record<string, React.CSSProperties> = {
     background: 'linear-gradient(135deg, rgba(0, 240, 255, 0.2) 0%, rgba(168, 85, 247, 0.3) 100%)',
     border: '1px solid #00f0ff',
     borderRadius: '8px',
-    padding: '6px 14px',
+    padding: '5px 12px',
+    whiteSpace: 'nowrap',
   },
   senetLogoText: {
     fontFamily: 'var(--font-cyber)',
-    fontSize: '20px',
+    fontSize: '18px',
     fontWeight: 900,
-    letterSpacing: '3px',
+    letterSpacing: '2.5px',
     color: '#00f0ff',
   },
   senetSubBadge: {
@@ -1895,17 +1898,20 @@ const styles: Record<string, React.CSSProperties> = {
     background: 'rgba(10, 15, 30, 0.7)',
     border: '1px solid var(--border-neon)',
     borderRadius: '6px',
-    padding: '6px 14px',
+    padding: '6px 12px',
     fontFamily: 'var(--font-cyber)',
-    fontSize: '14px',
+    fontSize: '13px',
     fontWeight: 700,
     color: '#fff',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
   },
   centerTimerBox: {
     display: 'flex',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: '12px',
+    gap: '10px',
+    flexShrink: 0,
   },
   heroBanner: {
     position: 'relative',
@@ -2027,14 +2033,16 @@ const styles: Record<string, React.CSSProperties> = {
   },
   timerDigits: {
     fontFamily: 'var(--font-cyber)',
-    fontSize: '36px',
+    fontSize: '28px',
     fontWeight: 900,
-    letterSpacing: '2px',
+    letterSpacing: '1.5px',
+    whiteSpace: 'nowrap',
   },
   headerRight: {
     display: 'flex',
     alignItems: 'center',
-    gap: '10px',
+    gap: '8px',
+    flexShrink: 0,
   },
   balanceWidget: {
     display: 'flex',
@@ -2042,8 +2050,10 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'flex-end',
     background: 'rgba(10, 15, 30, 0.7)',
     border: '1px solid var(--border-subtle)',
-    padding: '6px 12px',
+    padding: '5px 10px',
     borderRadius: '8px',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
   },
   balanceLabel: {
     fontSize: '10px',
@@ -2051,23 +2061,27 @@ const styles: Record<string, React.CSSProperties> = {
     color: 'var(--text-muted)',
   },
   balanceDigits: {
-    fontSize: '16px',
+    fontSize: '15px',
     fontWeight: 700,
     fontFamily: 'var(--font-cyber)',
     color: '#10b981',
   },
   headerBtn: {
-    padding: '9px 13px',
+    padding: '8px 11px',
     fontSize: '11px',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
   },
   navBar: {
     display: 'flex',
-    gap: '12px',
+    gap: '10px',
     alignItems: 'center',
+    flexWrap: 'wrap',
   },
   tabButton: {
-    fontSize: '13px',
-    padding: '10px 20px',
+    fontSize: '12px',
+    padding: '8px 15px',
+    whiteSpace: 'nowrap',
   },
   toastBanner: {
     background: 'rgba(0, 240, 255, 0.2)',
