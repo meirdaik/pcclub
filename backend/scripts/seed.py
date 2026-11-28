@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.core.db import Base, get_engine, get_sessionmaker
 from app.core.security import hash_password
 from app.models.club import Club, Pc, Zone
-from app.models.kiosk import Tariff
+from app.models.kiosk import BarProduct, PromoCode, Tariff, Tournament, TournamentEntry
 from app.models.organization import Organization
 from app.models.user import IdentityStatus, User
 
@@ -216,7 +216,138 @@ async def seed() -> None:
                 ),
             ]
             session.add_all(tariffs)
-            print("[SEED] Created 5 Standard & VIP Tariffs.")
+            print("[SEED] Created 8 Standard & VIP Tariffs.")
+
+        # 7. Bar POS Inventory Products
+        existing_products = (await session.scalars(select(BarProduct))).all()
+        if not existing_products:
+            session.add_all(
+                [
+                    BarProduct(
+                        name="Red Bull Energy 250ml",
+                        category="Drinks",
+                        price_kzt=1200,
+                        stock_qty=32,
+                        low_stock_threshold=6,
+                        emoji="🥫",
+                        description="Ice cold original Austrian energy drink",
+                    ),
+                    BarProduct(
+                        name="Monster Energy Ultra White",
+                        category="Drinks",
+                        price_kzt=1400,
+                        stock_qty=24,
+                        low_stock_threshold=6,
+                        emoji="⚡",
+                        description="Zero calories, crisp refreshing citrus flavor",
+                    ),
+                    BarProduct(
+                        name="Coca-Cola Classic (0.5L)",
+                        category="Drinks",
+                        price_kzt=600,
+                        stock_qty=40,
+                        low_stock_threshold=8,
+                        emoji="🥤",
+                        description="Chilled glass bottle with ice",
+                    ),
+                    BarProduct(
+                        name="SENET Club Sandwich",
+                        category="Hot Meals",
+                        price_kzt=2400,
+                        stock_qty=14,
+                        low_stock_threshold=4,
+                        emoji="🥪",
+                        description="Toasted bread, grilled chicken, bacon, cheddar, fries",
+                    ),
+                    BarProduct(
+                        name="Crispy Chicken Nuggets (9 pcs)",
+                        category="Hot Meals",
+                        price_kzt=1900,
+                        stock_qty=18,
+                        low_stock_threshold=4,
+                        emoji="🍗",
+                        description="Served with signature garlic cheese sauce",
+                    ),
+                    BarProduct(
+                        name="Pringles Sour Cream & Onion",
+                        category="Snacks",
+                        price_kzt=1500,
+                        stock_qty=22,
+                        low_stock_threshold=5,
+                        emoji="🥔",
+                        description="Classic stackable crisps (165g)",
+                    ),
+                    BarProduct(
+                        name="PRO GAMER NIGHT COMBO",
+                        category="Combos",
+                        price_kzt=3500,
+                        stock_qty=12,
+                        low_stock_threshold=3,
+                        emoji="👑",
+                        description="Club Sandwich + Red Bull + Pringles Pack",
+                    ),
+                ]
+            )
+            print("[SEED] Created 7 Bar POS Inventory Products.")
+
+        # 8. Promo Codes & Vouchers
+        existing_promos = (await session.scalars(select(PromoCode))).all()
+        if not existing_promos:
+            session.add_all(
+                [
+                    PromoCode(
+                        code="WELCOME500",
+                        reward_type="BONUS_KZT",
+                        value=500,
+                        max_uses=500,
+                    ),
+                    PromoCode(
+                        code="FREE30MIN",
+                        reward_type="BONUS_MINUTES",
+                        value=30,
+                        max_uses=200,
+                    ),
+                    PromoCode(
+                        code="ARENA1000",
+                        reward_type="BONUS_KZT",
+                        value=1000,
+                        max_uses=50,
+                    ),
+                ]
+            )
+            print("[SEED] Created 3 Promo Codes (WELCOME500, FREE30MIN, ARENA1000).")
+
+        # 9. Sample Upcoming Esports Tournament
+        existing_tournaments = (await session.scalars(select(Tournament))).all()
+        if not existing_tournaments:
+            tourn = Tournament(
+                name="Almaty Cyber Cup — CS2 5v5",
+                game="Counter-Strike 2",
+                format="5v5",
+                entry_fee_kzt=0,
+                prize_pool_kzt=150000,
+                max_teams=8,
+                status="REGISTRATION",
+            )
+            session.add(tourn)
+            await session.flush()
+            session.add_all(
+                [
+                    TournamentEntry(
+                        tournament_id=tourn.id,
+                        team_name="Nomad Five",
+                        captain_username="Vaqlur",
+                        seed=1,
+                    ),
+                    TournamentEntry(
+                        tournament_id=tourn.id,
+                        team_name="Almaty Wolves",
+                        captain_username="player1",
+                        seed=2,
+                    ),
+                ]
+            )
+            print("[SEED] Created sample CS2 5v5 Tournament.")
 
         await session.commit()
         print("[SEED] Database seeding completed successfully!")

@@ -5,6 +5,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from zoneinfo import ZoneInfo
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
@@ -13,9 +15,19 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import SessionDep, SettingsDep
 from app.api.v1.pc_ws import _resolve_pc
 from app.core.security import verify_password
+from app.domain.age_rule import can_play_at
 from app.models.booking import Booking
-from app.models.club import Pc
-from app.models.kiosk import CashierShift, GamingSession, SessionStatus, SnackOrder, Tariff, Transaction
+from app.models.club import DEFAULT_TIMEZONE, Club, Pc
+from app.models.kiosk import (
+    AuditLog,
+    BarProduct,
+    CashierShift,
+    GamingSession,
+    SessionStatus,
+    SnackOrder,
+    Tariff,
+    Transaction,
+)
 from app.models.user import User
 from app.services.pc_session import PcSessionManager, get_pc_session_manager
 
@@ -150,6 +162,22 @@ async def unlock_pc(
             if not verify_password(user.password_hash, body.password):
                 raise HTTPException(status_code=401, detail="Invalid username or password")
         is_admin_user = user.role == "admin"
+        # Kazakhstan 22:00-06:00 Minor Curfew compliance check
+        if not is_admin_user and user.birth_date is not None:
+            club = await session.scalar(select(Club).limit(1))
+            club_tz = ZoneInfo(club.timezone if club else DEFAULT_TIMEZONE)
+            if not can_play_at(
+                user.birth_date,
+                datetime.now(UTC),
+                club_tz,
+                adult_age=settings.adult_age,
+                night_start=settings.night_start,
+                night_end=settings.night_end,
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="KZ 22:00 Curfew: Minors under 18 cannot play between 22:00 and 06:00.",
+                )
     elif body.password and settings.environment != "dev":
         raise HTTPException(status_code=401, detail="User account not found")
 
@@ -829,6 +857,19 @@ async def place_station_order(
             )
         user.balance_kzt -= body.total_kzt
 
+    # Validate & deduct matching BarProduct POS inventory stock
+    for item in body.items:
+        prod = await session.scalar(
+            select(BarProduct).where(BarProduct.name == item.name).limit(1)
+        )
+        if prod is not None:
+            if prod.stock_qty < item.quantity:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Out of stock: '{prod.name}' only has {prod.stock_qty} left.",
+                )
+            prod.stock_qty -= item.quantity
+
     item_summary = ", ".join(f"{it.name} x{it.quantity}" for it in body.items)
     alert_msg = f"Order ({body.total_kzt}₸): {item_summary}"
     manager.set_alert(pc_id, alert_msg)
@@ -846,6 +887,14 @@ async def place_station_order(
         session.add(snack)
         await session.flush()
         order_id = str(snack.id)
+        session.add(
+            AuditLog(
+                actor=user.username or "Player",
+                action="SNACK_ORDER",
+                target=pc.label if pc else pc_id,
+                details=f"{item_summary} ({body.total_kzt}₸)",
+            )
+        )
 
         tx = Transaction(
             user_id=user.id,

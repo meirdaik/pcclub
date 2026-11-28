@@ -4,13 +4,28 @@ from app.models.auth import OtpCode, RefreshToken
 from app.models.base import Base
 from app.models.booking import ACTIVE_BOOKING_STATUSES, Booking, BookingStatus
 from app.models.club import Club, Package, Pc, PcStatus, Zone
-from app.models.kiosk import CashierShift, GamingSession, SessionStatus, SnackOrder, Tariff, Transaction
+from app.models.kiosk import (
+    AuditLog,
+    BarProduct,
+    CashierShift,
+    GamingSession,
+    PromoCode,
+    PromoRedemption,
+    SessionStatus,
+    SnackOrder,
+    Tariff,
+    Tournament,
+    TournamentEntry,
+    Transaction,
+)
 from app.models.organization import Organization, StaffRole, StaffUser
 from app.models.payment import Payment, PaymentStatus
 from app.models.user import IdentityStatus, User
 
 __all__ = [
     "ACTIVE_BOOKING_STATUSES",
+    "AuditLog",
+    "BarProduct",
     "Base",
     "Booking",
     "BookingStatus",
@@ -25,12 +40,16 @@ __all__ = [
     "PaymentStatus",
     "Pc",
     "PcStatus",
+    "PromoCode",
+    "PromoRedemption",
     "RefreshToken",
     "SessionStatus",
     "SnackOrder",
     "StaffRole",
     "StaffUser",
     "Tariff",
+    "Tournament",
+    "TournamentEntry",
     "Transaction",
     "User",
     "Zone",

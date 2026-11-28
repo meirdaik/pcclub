@@ -1,0 +1,1192 @@
+"""Phase 2 Arena APIs: Promos, Loyalty, Bar Inventory, Kaspi QR, Curfew, Tournaments, Audit."""
+
+import logging
+import secrets
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+
+from app.api.deps import SessionDep, SettingsDep
+from app.api.v1.pc_ws import _resolve_pc
+from app.domain.age_rule import can_play_at, is_minor_at
+from app.domain.loyalty import (
+    advance_bracket_winner,
+    build_single_elimination_bracket,
+    calculate_cashback_kzt,
+    compute_loyalty_tier,
+)
+from app.models.club import DEFAULT_TIMEZONE, Club, Pc
+from app.models.kiosk import (
+    AuditLog,
+    BarProduct,
+    GamingSession,
+    PromoCode,
+    PromoRedemption,
+    SessionStatus,
+    Tournament,
+    TournamentEntry,
+    Transaction,
+)
+from app.models.user import User
+from app.services.pc_session import PcSessionManager, get_pc_session_manager
+
+public_v2_router = APIRouter(tags=["arena-v2"])
+admin_v2_router = APIRouter(prefix="/admin", tags=["admin-arena-v2"])
+logger = logging.getLogger("pcclub.arena_v2")
+
+# In-memory pending Kaspi QR self-topup invoices (dev/LAN fast lookup)
+_KASPI_INVOICES: dict[str, dict[str, Any]] = {}
+
+
+async def record_audit(
+    session: SessionDep,
+    action: str,
+    target: str,
+    details: str,
+    actor: str = "Admin",
+) -> None:
+    session.add(AuditLog(actor=actor, action=action, target=target, details=details))
+
+
+async def get_user_lifetime_spend(session: SessionDep, user_id: uuid.UUID) -> int:
+    """Compute lifetime deposit + session/bar spend in KZT for loyalty tier calculation."""
+    deposits = (
+        await session.scalar(
+            select(func.coalesce(func.sum(Transaction.amount_kzt), 0)).where(
+                Transaction.user_id == user_id,
+                Transaction.type == "DEPOSIT",
+                Transaction.amount_kzt > 0,
+            )
+        )
+    ) or 0
+    return int(deposits)
+
+
+# ------------------------------------------------------------------
+# Schemas
+# ------------------------------------------------------------------
+
+
+class PromoCreateRequest(BaseModel):
+    code: str = Field(..., min_length=3, max_length=40)
+    reward_type: str = Field("BONUS_KZT", description="BONUS_KZT or BONUS_MINUTES")
+    value: int = Field(..., ge=1, le=500_000)
+    max_uses: int = Field(100, ge=1, le=100_000)
+    expires_days: int | None = Field(None, ge=1, le=365)
+
+
+class RedeemPromoRequest(BaseModel):
+    code: str = Field(..., min_length=2, max_length=40)
+    username: str = Field(..., min_length=1, max_length=100)
+
+
+class BarProductCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    category: str = Field("Drinks", min_length=2, max_length=40)
+    price_kzt: int = Field(..., ge=50, le=200_000)
+    stock_qty: int = Field(20, ge=0, le=10_000)
+    low_stock_threshold: int = Field(5, ge=0, le=1000)
+    emoji: str = Field("🥤", max_length=16)
+    description: str = Field("", max_length=255)
+
+
+class BarProductUpdateRequest(BaseModel):
+    name: str | None = None
+    category: str | None = None
+    price_kzt: int | None = Field(None, ge=50, le=200_000)
+    stock_qty: int | None = Field(None, ge=0, le=10_000)
+    low_stock_threshold: int | None = Field(None, ge=0, le=1000)
+    emoji: str | None = None
+    description: str | None = None
+    is_active: bool | None = None
+
+
+class RestockRequest(BaseModel):
+    delta_qty: int = Field(..., ge=-5000, le=5000)
+
+
+class KaspiTopUpInitRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=100)
+    amount_kzt: int = Field(..., ge=500, le=500_000)
+
+
+class BirthDateUpdateRequest(BaseModel):
+    birth_date: date | None = None
+
+
+class TournamentCreateRequest(BaseModel):
+    name: str = Field(..., min_length=3, max_length=140)
+    game: str = Field("Counter-Strike 2", min_length=2, max_length=80)
+    format: str = Field("5v5", min_length=2, max_length=20)
+    entry_fee_kzt: int = Field(0, ge=0, le=500_000)
+    prize_pool_kzt: int = Field(50_000, ge=0, le=50_000_000)
+    max_teams: int = Field(8, ge=2, le=32)
+
+
+class TournamentRegisterRequest(BaseModel):
+    team_name: str = Field(..., min_length=2, max_length=100)
+    captain_username: str = Field(..., min_length=1, max_length=80)
+
+
+class AdvanceMatchRequest(BaseModel):
+    match_id: str
+    winner: str
+
+
+# ------------------------------------------------------------------
+# 1. Promo Codes & Loyalty Tier Endpoints
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/promos")
+async def list_promos(session: SessionDep) -> list[dict[str, Any]]:
+    promos = (await session.scalars(select(PromoCode).order_by(PromoCode.created_at.desc()))).all()
+    return [
+        {
+            "id": str(p.id),
+            "code": p.code,
+            "reward_type": p.reward_type,
+            "value": p.value,
+            "max_uses": p.max_uses,
+            "used_count": p.used_count,
+            "expires_at": p.expires_at.isoformat() if p.expires_at else None,
+            "is_active": p.is_active,
+            "created_at": p.created_at.isoformat() if p.created_at else None,
+        }
+        for p in promos
+    ]
+
+
+@admin_v2_router.post("/promos", status_code=201)
+async def create_promo(body: PromoCreateRequest, session: SessionDep) -> dict[str, Any]:
+    clean_code = body.code.strip().upper().replace(" ", "")
+    if body.reward_type not in ("BONUS_KZT", "BONUS_MINUTES"):
+        raise HTTPException(
+            status_code=400, detail="reward_type must be BONUS_KZT or BONUS_MINUTES"
+        )
+
+    existing = await session.scalar(select(PromoCode).where(PromoCode.code == clean_code))
+    if existing:
+        raise HTTPException(status_code=409, detail=f"Promo code '{clean_code}' already exists.")
+
+    expires_at = (
+        datetime.now(UTC) + timedelta(days=body.expires_days) if body.expires_days else None
+    )
+    promo = PromoCode(
+        code=clean_code,
+        reward_type=body.reward_type,
+        value=body.value,
+        max_uses=body.max_uses,
+        expires_at=expires_at,
+        is_active=True,
+    )
+    session.add(promo)
+    await record_audit(
+        session,
+        "PROMO_CREATED",
+        clean_code,
+        f"{body.reward_type}={body.value}, max_uses={body.max_uses}",
+    )
+    await session.commit()
+    return {
+        "id": str(promo.id),
+        "code": promo.code,
+        "reward_type": promo.reward_type,
+        "value": promo.value,
+        "max_uses": promo.max_uses,
+        "used_count": promo.used_count,
+        "is_active": promo.is_active,
+    }
+
+
+@admin_v2_router.delete("/promos/{promo_id}")
+async def deactivate_promo(promo_id: str, session: SessionDep) -> dict[str, Any]:
+    try:
+        promo = await session.get(PromoCode, uuid.UUID(promo_id))
+    except Exception:
+        promo = None
+    if not promo:
+        raise HTTPException(status_code=404, detail="Promo code not found")
+    promo.is_active = False
+    await record_audit(session, "PROMO_DEACTIVATED", promo.code, "Deactivated by admin")
+    await session.commit()
+    return {"ok": True, "detail": f"Promo '{promo.code}' deactivated"}
+
+
+@public_v2_router.post("/pc/{pc_id}/redeem-promo")
+async def redeem_promo_code(
+    pc_id: str,
+    body: RedeemPromoRequest,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Redeem a promo voucher code on a gaming station for wallet credit or bonus minutes."""
+    clean_code = body.code.strip().upper().replace(" ", "")
+    promo = await session.scalar(select(PromoCode).where(PromoCode.code == clean_code))
+    if not promo or not promo.is_active:
+        raise HTTPException(
+            status_code=404, detail=f"Promo code '{clean_code}' is invalid or inactive."
+        )
+
+    if promo.expires_at:
+        exp = promo.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=UTC)
+        if datetime.now(UTC) > exp:
+            raise HTTPException(status_code=400, detail=f"Promo code '{clean_code}' has expired.")
+
+    if promo.used_count >= promo.max_uses:
+        raise HTTPException(
+            status_code=400, detail=f"Promo code '{clean_code}' usage limit reached."
+        )
+
+    user = await session.scalar(
+        select(User)
+        .where(or_(User.username == body.username, User.phone == body.username))
+        .limit(1)
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail=f"User '{body.username}' not found.")
+
+    already = await session.scalar(
+        select(PromoRedemption).where(
+            PromoRedemption.promo_id == promo.id, PromoRedemption.user_id == user.id
+        )
+    )
+    if already:
+        raise HTTPException(
+            status_code=409, detail=f"You have already redeemed promo code '{clean_code}'."
+        )
+
+    promo.used_count += 1
+    session.add(PromoRedemption(promo_id=promo.id, user_id=user.id))
+
+    pc = await _resolve_pc(session, pc_id)
+    result_data: dict[str, Any] = {
+        "code": promo.code,
+        "reward_type": promo.reward_type,
+        "value": promo.value,
+        "balance_kzt": user.balance_kzt,
+    }
+
+    if promo.reward_type == "BONUS_KZT":
+        user.balance_kzt += promo.value
+        session.add(
+            Transaction(
+                user_id=user.id,
+                pc_id=pc.id if pc else None,
+                amount_kzt=promo.value,
+                type="PROMO",
+                description=f"Promo voucher '{promo.code}' (+{promo.value:,} ₸)",
+                status="SUCCEEDED",
+            )
+        )
+        await record_audit(
+            session,
+            "PROMO_REDEEMED",
+            user.username or user.phone,
+            f"Code {promo.code} (+{promo.value} ₸)",
+            actor=user.username or "Player",
+        )
+        await session.commit()
+        result_data["balance_kzt"] = user.balance_kzt
+        ws_payload = {
+            "balance": user.balance_kzt,
+            "added_kzt": promo.value,
+            "method": f"PROMO {promo.code}",
+        }
+        sent = await manager.send_command(pc_id, "BALANCE_UPDATE", ws_payload)
+        if not sent and pc:
+            await manager.send_command(str(pc.id), "BALANCE_UPDATE", ws_payload)
+        detail = f"Promo '{promo.code}' redeemed! +{promo.value:,} ₸ added to your wallet."
+    else:
+        added_sec = promo.value * 60
+        state = manager.get_pc_state(pc_id)
+        cur_rem = max(int(state.get("remaining_seconds", 0)), pc.remaining_seconds if pc else 0)
+        new_rem = cur_rem + added_sec
+        if pc:
+            pc.remaining_seconds = new_rem
+            active_sess = (
+                await session.scalars(
+                    select(GamingSession)
+                    .where(
+                        GamingSession.pc_id == pc.id,
+                        GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED]),
+                    )
+                    .order_by(GamingSession.start_time.desc())
+                    .limit(1)
+                )
+            ).first()
+            if active_sess:
+                active_sess.remaining_seconds = new_rem
+                if active_sess.end_time:
+                    base_end = active_sess.end_time
+                    if base_end.tzinfo is None:
+                        base_end = base_end.replace(tzinfo=UTC)
+                    active_sess.end_time = max(base_end, datetime.now(UTC)) + timedelta(
+                        seconds=added_sec
+                    )
+        await record_audit(
+            session,
+            "PROMO_REDEEMED",
+            user.username or user.phone,
+            f"Code {promo.code} (+{promo.value} min)",
+            actor=user.username or "Player",
+        )
+        await session.commit()
+        result_data["remaining_seconds"] = new_rem
+        result_data["added_seconds"] = added_sec
+        ext_payload = {"remaining_seconds": new_rem, "added_seconds": added_sec}
+        sent = await manager.send_command(pc_id, "EXTEND", ext_payload)
+        if not sent and pc:
+            await manager.send_command(str(pc.id), "EXTEND", ext_payload)
+        manager.update_telemetry(pc_id, {"remaining_seconds": new_rem})
+        detail = (
+            f"Promo '{promo.code}' redeemed! +{promo.value} bonus minutes added to your session."
+        )
+
+    return {"ok": True, "detail": detail, "data": result_data}
+
+
+@public_v2_router.get("/pc/{pc_id}/loyalty/{username}")
+async def get_player_loyalty(
+    pc_id: str,
+    username: str,
+    session: SessionDep,
+) -> dict[str, Any]:
+    """Return a player's loyalty tier, cashback percentage, spend progress, and session count."""
+    user = await session.scalar(
+        select(User).where(or_(User.username == username, User.phone == username)).limit(1)
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    lifetime_spend = await get_user_lifetime_spend(session, user.id)
+    tier_info = compute_loyalty_tier(lifetime_spend)
+    total_sessions = (
+        await session.scalar(
+            select(func.count(GamingSession.id)).where(GamingSession.user_id == user.id)
+        )
+    ) or 0
+
+    return {
+        "username": user.username or user.phone,
+        "balance_kzt": user.balance_kzt,
+        "tier": tier_info.tier,
+        "cashback_pct": tier_info.cashback_pct,
+        "badge_color": tier_info.badge_color,
+        "lifetime_spend_kzt": tier_info.lifetime_spend_kzt,
+        "next_tier": tier_info.next_tier,
+        "next_threshold_kzt": tier_info.next_threshold_kzt,
+        "progress_pct": tier_info.progress_pct,
+        "total_sessions": int(total_sessions),
+        "birth_date": user.birth_date.isoformat() if user.birth_date else None,
+    }
+
+
+# ------------------------------------------------------------------
+# 2. Dynamic Bar Inventory & POS Stock Manager
+# ------------------------------------------------------------------
+
+
+@public_v2_router.get("/bar/menu")
+async def get_live_bar_menu(session: SessionDep) -> list[dict[str, Any]]:
+    """Return active snack bar products with real-time stock quantities."""
+    products = (
+        await session.scalars(
+            select(BarProduct)
+            .where(BarProduct.is_active == True)  # noqa: E712
+            .order_by(BarProduct.category, BarProduct.name)
+        )
+    ).all()
+    return [
+        {
+            "id": str(p.id),
+            "name": p.name,
+            "category": p.category,
+            "price_kzt": p.price_kzt,
+            "stock_qty": p.stock_qty,
+            "low_stock": p.stock_qty <= p.low_stock_threshold,
+            "in_stock": p.stock_qty > 0,
+            "emoji": p.emoji,
+            "description": p.description,
+        }
+        for p in products
+    ]
+
+
+@admin_v2_router.get("/bar/products")
+async def list_admin_bar_products(session: SessionDep) -> list[dict[str, Any]]:
+    products = (
+        await session.scalars(select(BarProduct).order_by(BarProduct.category, BarProduct.name))
+    ).all()
+    return [
+        {
+            "id": str(p.id),
+            "name": p.name,
+            "category": p.category,
+            "price_kzt": p.price_kzt,
+            "stock_qty": p.stock_qty,
+            "low_stock_threshold": p.low_stock_threshold,
+            "low_stock": p.stock_qty <= p.low_stock_threshold,
+            "emoji": p.emoji,
+            "description": p.description,
+            "is_active": p.is_active,
+        }
+        for p in products
+    ]
+
+
+@admin_v2_router.post("/bar/products", status_code=201)
+async def create_bar_product(body: BarProductCreateRequest, session: SessionDep) -> dict[str, Any]:
+    existing = await session.scalar(select(BarProduct).where(BarProduct.name == body.name.strip()))
+    if existing:
+        raise HTTPException(status_code=409, detail="A product with this name already exists.")
+    prod = BarProduct(
+        name=body.name.strip(),
+        category=body.category.strip(),
+        price_kzt=body.price_kzt,
+        stock_qty=body.stock_qty,
+        low_stock_threshold=body.low_stock_threshold,
+        emoji=body.emoji.strip() or "🥤",
+        description=body.description.strip(),
+        is_active=True,
+    )
+    session.add(prod)
+    await record_audit(
+        session, "BAR_PRODUCT_CREATED", prod.name, f"{prod.price_kzt}₸, stock={prod.stock_qty}"
+    )
+    await session.commit()
+    return {
+        "id": str(prod.id),
+        "name": prod.name,
+        "category": prod.category,
+        "price_kzt": prod.price_kzt,
+        "stock_qty": prod.stock_qty,
+        "low_stock_threshold": prod.low_stock_threshold,
+        "low_stock": prod.stock_qty <= prod.low_stock_threshold,
+        "emoji": prod.emoji,
+        "description": prod.description,
+        "is_active": prod.is_active,
+    }
+
+
+@admin_v2_router.put("/bar/products/{product_id}")
+async def update_bar_product(
+    product_id: str, body: BarProductUpdateRequest, session: SessionDep
+) -> dict[str, Any]:
+    try:
+        prod = await session.get(BarProduct, uuid.UUID(product_id))
+    except Exception:
+        prod = None
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    if body.name is not None:
+        prod.name = body.name.strip()
+    if body.category is not None:
+        prod.category = body.category.strip()
+    if body.price_kzt is not None:
+        prod.price_kzt = body.price_kzt
+    if body.stock_qty is not None:
+        prod.stock_qty = body.stock_qty
+    if body.low_stock_threshold is not None:
+        prod.low_stock_threshold = body.low_stock_threshold
+    if body.emoji is not None:
+        prod.emoji = body.emoji.strip()
+    if body.description is not None:
+        prod.description = body.description.strip()
+    if body.is_active is not None:
+        prod.is_active = body.is_active
+
+    await session.commit()
+    return {
+        "id": str(prod.id),
+        "name": prod.name,
+        "category": prod.category,
+        "price_kzt": prod.price_kzt,
+        "stock_qty": prod.stock_qty,
+        "low_stock_threshold": prod.low_stock_threshold,
+        "low_stock": prod.stock_qty <= prod.low_stock_threshold,
+        "emoji": prod.emoji,
+        "description": prod.description,
+        "is_active": prod.is_active,
+    }
+
+
+@admin_v2_router.post("/bar/products/{product_id}/restock")
+async def restock_bar_product(
+    product_id: str, body: RestockRequest, session: SessionDep
+) -> dict[str, Any]:
+    try:
+        prod = await session.get(BarProduct, uuid.UUID(product_id))
+    except Exception:
+        prod = None
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    prod.stock_qty = max(0, prod.stock_qty + body.delta_qty)
+    await record_audit(
+        session,
+        "BAR_RESTOCK",
+        prod.name,
+        f"Adjusted by {body.delta_qty:+d} -> stock={prod.stock_qty}",
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "stock_qty": prod.stock_qty,
+        "detail": f"{prod.name} stock updated to {prod.stock_qty}",
+    }
+
+
+@admin_v2_router.delete("/bar/products/{product_id}")
+async def delete_bar_product(product_id: str, session: SessionDep) -> dict[str, Any]:
+    try:
+        prod = await session.get(BarProduct, uuid.UUID(product_id))
+    except Exception:
+        prod = None
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+    prod.is_active = False
+    await session.commit()
+    return {"ok": True, "detail": f"Product '{prod.name}' archived"}
+
+
+# ------------------------------------------------------------------
+# 3. Self-Service Kaspi QR Wallet Top-Up (with Automatic Loyalty Cashback)
+# ------------------------------------------------------------------
+
+
+@public_v2_router.post("/pc/{pc_id}/kaspi-topup/init")
+async def init_kaspi_qr_topup(
+    pc_id: str, body: KaspiTopUpInitRequest, session: SessionDep
+) -> dict[str, Any]:
+    """Generate a dynamic Kaspi QR wallet top-up invoice for a player at their terminal."""
+    user = await session.scalar(
+        select(User)
+        .where(or_(User.username == body.username, User.phone == body.username))
+        .limit(1)
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    lifetime = await get_user_lifetime_spend(session, user.id)
+    tier_info = compute_loyalty_tier(lifetime)
+    cashback = calculate_cashback_kzt(body.amount_kzt, lifetime)
+
+    invoice_id = f"KASPI-{secrets.token_hex(6).upper()}"
+    qr_payload = (
+        f"https://kaspi.kz/pay/CyberArena?invoice={invoice_id}"
+        f"&user={user.username}&amount={body.amount_kzt}"
+    )
+    _KASPI_INVOICES[invoice_id] = {
+        "invoice_id": invoice_id,
+        "pc_id": pc_id,
+        "user_id": str(user.id),
+        "username": user.username or user.phone,
+        "amount_kzt": body.amount_kzt,
+        "status": "PENDING",
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+
+    return {
+        "ok": True,
+        "invoice_id": invoice_id,
+        "qr_payload": qr_payload,
+        "amount_kzt": body.amount_kzt,
+        "cashback_preview_kzt": cashback,
+        "tier": tier_info.tier,
+        "cashback_pct": tier_info.cashback_pct,
+        "total_credit_kzt": body.amount_kzt + cashback,
+    }
+
+
+@public_v2_router.post("/pc/{pc_id}/kaspi-topup/{invoice_id}/confirm")
+async def confirm_kaspi_qr_topup(
+    pc_id: str,
+    invoice_id: str,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Confirm a Kaspi QR top-up (mock/webhook), credit deposit + loyalty cashback, push WS."""
+    inv = _KASPI_INVOICES.get(invoice_id)
+    if not inv:
+        raise HTTPException(status_code=404, detail="Kaspi QR invoice not found or expired.")
+    if inv["status"] == "PAID":
+        raise HTTPException(status_code=409, detail="Invoice already paid.")
+
+    user = await session.get(User, uuid.UUID(inv["user_id"]))
+    if not user:
+        raise HTTPException(status_code=404, detail="User account not found.")
+
+    amount_kzt = int(inv["amount_kzt"])
+    lifetime = await get_user_lifetime_spend(session, user.id)
+    tier_info = compute_loyalty_tier(lifetime)
+    cashback_kzt = calculate_cashback_kzt(amount_kzt, lifetime)
+    total_credit = amount_kzt + cashback_kzt
+
+    inv["status"] = "PAID"
+    user.balance_kzt += total_credit
+
+    pc = await _resolve_pc(session, pc_id)
+    session.add(
+        Transaction(
+            user_id=user.id,
+            pc_id=pc.id if pc else None,
+            amount_kzt=amount_kzt,
+            type="DEPOSIT",
+            description=f"Kaspi QR Self Top-Up ({invoice_id})",
+            status="SUCCEEDED",
+        )
+    )
+    if cashback_kzt > 0:
+        session.add(
+            Transaction(
+                user_id=user.id,
+                pc_id=pc.id if pc else None,
+                amount_kzt=cashback_kzt,
+                type="CASHBACK",
+                description=f"{tier_info.tier} Loyalty Cashback (+{tier_info.cashback_pct}%)",
+                status="SUCCEEDED",
+            )
+        )
+    await record_audit(
+        session,
+        "KASPI_QR_TOPUP",
+        user.username or user.phone,
+        f"+{amount_kzt}₸ (+{cashback_kzt}₸ cashback) on {pc_id}",
+        actor=user.username or "Player",
+    )
+    await session.commit()
+
+    ws_payload = {
+        "balance": user.balance_kzt,
+        "added_kzt": total_credit,
+        "method": "KASPI QR",
+    }
+    sent = await manager.send_command(pc_id, "BALANCE_UPDATE", ws_payload)
+    if not sent and pc:
+        await manager.send_command(str(pc.id), "BALANCE_UPDATE", ws_payload)
+
+    return {
+        "ok": True,
+        "detail": (
+            f"Kaspi QR paid! +{amount_kzt:,} ₸"
+            + (f" (+{cashback_kzt:,} ₸ {tier_info.tier} cashback)" if cashback_kzt > 0 else "")
+        ),
+        "data": {
+            "invoice_id": invoice_id,
+            "balance_kzt": user.balance_kzt,
+            "amount_kzt": amount_kzt,
+            "cashback_kzt": cashback_kzt,
+            "total_credit_kzt": total_credit,
+        },
+    }
+
+
+# ------------------------------------------------------------------
+# 4. Kazakhstan 22:00 Minor Curfew Compliance & Birth Date Update
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.patch("/users/{user_id}/birth-date")
+async def update_user_birth_date(
+    user_id: str, body: BirthDateUpdateRequest, session: SessionDep
+) -> dict[str, Any]:
+    try:
+        user = await session.get(User, uuid.UUID(user_id))
+    except Exception:
+        user = None
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.birth_date = body.birth_date
+    await record_audit(
+        session,
+        "USER_BIRTHDATE_SET",
+        user.username or user.phone,
+        f"birth_date={body.birth_date.isoformat() if body.birth_date else 'cleared'}",
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "birth_date": user.birth_date.isoformat() if user.birth_date else None,
+    }
+
+
+@admin_v2_router.get("/compliance/minors")
+async def get_minor_curfew_status(
+    session: SessionDep,
+    settings: SettingsDep,
+) -> dict[str, Any]:
+    """Check Kazakhstan 22:00-06:00 minor curfew status and any seated underage players."""
+    club = await session.scalar(select(Club).limit(1))
+    tz_name = club.timezone if club else DEFAULT_TIMEZONE
+    club_tz = ZoneInfo(tz_name)
+    now_utc = datetime.now(UTC)
+    now_local = now_utc.astimezone(club_tz)
+    curfew_active = (
+        now_local.time() >= settings.night_start or now_local.time() < settings.night_end
+    )
+
+    users_with_dob = (await session.scalars(select(User).where(User.birth_date.is_not(None)))).all()
+    seated_pcs = (await session.scalars(select(Pc).where(Pc.current_user_id.is_not(None)))).all()
+    pc_by_user = {p.current_user_id: p for p in seated_pcs}
+
+    minors: list[dict[str, Any]] = []
+    seated_minors: list[dict[str, Any]] = []
+    for u in users_with_dob:
+        if u.birth_date and is_minor_at(
+            u.birth_date, now_utc, club_tz, adult_age=settings.adult_age
+        ):
+            pc = pc_by_user.get(u.id)
+            can_play = can_play_at(
+                u.birth_date,
+                now_utc,
+                club_tz,
+                adult_age=settings.adult_age,
+                night_start=settings.night_start,
+                night_end=settings.night_end,
+            )
+            entry = {
+                "user_id": str(u.id),
+                "username": u.username or u.phone,
+                "birth_date": u.birth_date.isoformat(),
+                "can_play_now": can_play,
+                "pc_label": pc.label if pc else None,
+                "pc_id": (
+                    f"pc-{int(''.join(filter(str.isdigit, pc.label)) or 1):03d}" if pc else None
+                ),
+            }
+            minors.append(entry)
+            if pc:
+                seated_minors.append(entry)
+
+    return {
+        "timezone": tz_name,
+        "club_local_time": now_local.strftime("%H:%M:%S"),
+        "curfew_window": (
+            f"{settings.night_start.strftime('%H:%M')} - {settings.night_end.strftime('%H:%M')}"
+        ),
+        "curfew_active": curfew_active,
+        "total_registered_minors": len(minors),
+        "seated_minors": seated_minors,
+        "minors": minors,
+    }
+
+
+@admin_v2_router.post("/compliance/enforce-curfew")
+async def enforce_minor_curfew(
+    session: SessionDep,
+    settings: SettingsDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Lock all stations currently occupied by minors and send legal curfew notice."""
+    status = await get_minor_curfew_status(session, settings)
+    locked_labels: list[str] = []
+    now_utc = datetime.now(UTC)
+
+    for m in status["seated_minors"]:
+        pc_id = m["pc_id"]
+        pc = await _resolve_pc(session, pc_id)
+        if pc:
+            active_sessions = (
+                await session.scalars(
+                    select(GamingSession).where(
+                        GamingSession.pc_id == pc.id,
+                        GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED]),
+                    )
+                )
+            ).all()
+            for s in active_sessions:
+                s.status = SessionStatus.COMPLETED
+                s.remaining_seconds = 0
+                s.end_time = now_utc
+            pc.session_status = "FREE"
+            pc.current_user_id = None
+            pc.remaining_seconds = 0
+            pc.current_game = None
+        await manager.send_command(
+            pc_id,
+            "BROADCAST_POPUP",
+            {
+                "title": "🛡️ KZ 22:00 CURFEW COMPLIANCE",
+                "message": (
+                    "Under Kazakhstan law, minors (<18) cannot play between 22:00 and 06:00. "
+                    "Your station is being locked automatically."
+                ),
+            },
+        )
+        await manager.send_command(pc_id, "LOCK")
+        manager.update_telemetry(
+            pc_id,
+            {"status": "FREE", "current_user": None, "remaining_seconds": 0, "is_paused": False},
+        )
+        locked_labels.append(m["pc_label"] or pc_id)
+
+    await record_audit(
+        session,
+        "CURFEW_ENFORCED",
+        ", ".join(locked_labels) if locked_labels else "No minors seated",
+        f"Locked {len(locked_labels)} minor station(s)",
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "locked_count": len(locked_labels),
+        "locked_stations": locked_labels,
+        "detail": (
+            f"Curfew enforced: locked {len(locked_labels)} station(s)."
+            if locked_labels
+            else "Curfew check complete: 0 underage players currently seated."
+        ),
+    }
+
+
+# ------------------------------------------------------------------
+# 5. Esports Tournaments & Single-Elimination Brackets
+# ------------------------------------------------------------------
+
+
+@public_v2_router.get("/tournaments")
+async def list_tournaments(session: SessionDep) -> list[dict[str, Any]]:
+    tourns = (
+        await session.scalars(select(Tournament).order_by(Tournament.created_at.desc()).limit(25))
+    ).all()
+    entries = (
+        await session.scalars(select(TournamentEntry).order_by(TournamentEntry.seed.asc()))
+    ).all()
+    by_tourn: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for e in entries:
+        by_tourn.setdefault(e.tournament_id, []).append(
+            {
+                "id": str(e.id),
+                "team_name": e.team_name,
+                "captain_username": e.captain_username,
+                "seed": e.seed,
+            }
+        )
+
+    return [
+        {
+            "id": str(t.id),
+            "name": t.name,
+            "game": t.game,
+            "format": t.format,
+            "entry_fee_kzt": t.entry_fee_kzt,
+            "prize_pool_kzt": t.prize_pool_kzt,
+            "max_teams": t.max_teams,
+            "status": t.status,
+            "champion": t.champion,
+            "entries": by_tourn.get(t.id, []),
+            "bracket": t.bracket_json or [],
+            "created_at": t.created_at.isoformat() if t.created_at else None,
+        }
+        for t in tourns
+    ]
+
+
+@admin_v2_router.post("/tournaments", status_code=201)
+async def create_tournament(body: TournamentCreateRequest, session: SessionDep) -> dict[str, Any]:
+    tourn = Tournament(
+        name=body.name.strip(),
+        game=body.game.strip(),
+        format=body.format.strip(),
+        entry_fee_kzt=body.entry_fee_kzt,
+        prize_pool_kzt=body.prize_pool_kzt,
+        max_teams=body.max_teams,
+        status="REGISTRATION",
+        bracket_json=[],
+    )
+    session.add(tourn)
+    await record_audit(
+        session,
+        "TOURNAMENT_CREATED",
+        tourn.name,
+        f"{tourn.game} {tourn.format}, prize={tourn.prize_pool_kzt}₸",
+    )
+    await session.commit()
+    return {"ok": True, "id": str(tourn.id), "name": tourn.name, "status": tourn.status}
+
+
+@public_v2_router.post("/tournaments/{tournament_id}/register")
+async def register_tournament_team(
+    tournament_id: str,
+    body: TournamentRegisterRequest,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    try:
+        tourn = await session.get(Tournament, uuid.UUID(tournament_id))
+    except Exception:
+        tourn = None
+    if not tourn:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+    if tourn.status != "REGISTRATION":
+        raise HTTPException(status_code=400, detail="Tournament registration is closed.")
+
+    existing_entries = (
+        await session.scalars(
+            select(TournamentEntry).where(TournamentEntry.tournament_id == tourn.id)
+        )
+    ).all()
+    if len(existing_entries) >= tourn.max_teams:
+        raise HTTPException(status_code=400, detail="Tournament is full.")
+    if any(e.team_name.lower() == body.team_name.strip().lower() for e in existing_entries):
+        raise HTTPException(status_code=409, detail="Team name already registered.")
+
+    # Deduct entry fee from captain wallet if entry_fee_kzt > 0
+    user = await session.scalar(
+        select(User).where(User.username == body.captain_username.strip()).limit(1)
+    )
+    if tourn.entry_fee_kzt > 0:
+        if not user:
+            raise HTTPException(status_code=404, detail="Captain user account not found.")
+        if user.balance_kzt < tourn.entry_fee_kzt and user.role != "admin":
+            raise HTTPException(
+                status_code=402,
+                detail=(
+                    f"Insufficient balance for tournament entry fee "
+                    f"({tourn.entry_fee_kzt:,} ₸)."
+                ),
+            )
+        user.balance_kzt -= tourn.entry_fee_kzt
+        session.add(
+            Transaction(
+                user_id=user.id,
+                amount_kzt=-tourn.entry_fee_kzt,
+                type="TOURNAMENT",
+                description=f"Entry fee: {tourn.name} ({body.team_name.strip()})",
+                status="SUCCEEDED",
+            )
+        )
+
+    entry = TournamentEntry(
+        tournament_id=tourn.id,
+        team_name=body.team_name.strip(),
+        captain_username=body.captain_username.strip(),
+        seed=len(existing_entries) + 1,
+    )
+    session.add(entry)
+    await record_audit(
+        session,
+        "TOURNAMENT_REGISTER",
+        tourn.name,
+        f"Team '{entry.team_name}' (captain @{entry.captain_username})",
+        actor=entry.captain_username,
+    )
+    await session.commit()
+
+    if user and tourn.entry_fee_kzt > 0:
+        seated_pcs = (await session.scalars(select(Pc).where(Pc.current_user_id == user.id))).all()
+        for spc in seated_pcs:
+            canonical = f"pc-{int(''.join(filter(str.isdigit, spc.label)) or 1):03d}"
+            await manager.send_command(canonical, "BALANCE_UPDATE", {"balance": user.balance_kzt})
+
+    return {
+        "ok": True,
+        "detail": f"Team '{entry.team_name}' registered in {tourn.name}!",
+        "data": {
+            "entry_id": str(entry.id),
+            "balance_kzt": user.balance_kzt if user else None,
+        },
+    }
+
+
+@admin_v2_router.post("/tournaments/{tournament_id}/start")
+async def start_tournament(tournament_id: str, session: SessionDep) -> dict[str, Any]:
+    try:
+        tourn = await session.get(Tournament, uuid.UUID(tournament_id))
+    except Exception:
+        tourn = None
+    if not tourn:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+
+    entries = (
+        await session.scalars(
+            select(TournamentEntry)
+            .where(TournamentEntry.tournament_id == tourn.id)
+            .order_by(TournamentEntry.seed.asc())
+        )
+    ).all()
+    if len(entries) < 2:
+        raise HTTPException(status_code=400, detail="Need at least 2 registered teams to start.")
+
+    bracket = build_single_elimination_bracket([e.team_name for e in entries])
+    tourn.bracket_json = bracket
+    tourn.status = "LIVE"
+    tourn.starts_at = datetime.now(UTC)
+    await record_audit(
+        session, "TOURNAMENT_STARTED", tourn.name, f"Generated bracket for {len(entries)} teams"
+    )
+    await session.commit()
+    return {"ok": True, "status": tourn.status, "bracket": bracket}
+
+
+@admin_v2_router.post("/tournaments/{tournament_id}/advance")
+async def advance_tournament_match(
+    tournament_id: str,
+    body: AdvanceMatchRequest,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    try:
+        tourn = await session.get(Tournament, uuid.UUID(tournament_id))
+    except Exception:
+        tourn = None
+    if not tourn:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+    if tourn.status != "LIVE":
+        raise HTTPException(status_code=400, detail="Tournament is not currently LIVE.")
+
+    try:
+        updated_bracket, champion = advance_bracket_winner(
+            tourn.bracket_json or [], body.match_id, body.winner
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    tourn.bracket_json = updated_bracket
+    if champion:
+        tourn.champion = champion
+        tourn.status = "COMPLETED"
+        await manager.broadcast_command(
+            "BROADCAST_POPUP",
+            {
+                "title": f"🏆 CHAMPION CROWNED — {tourn.name}",
+                "message": (
+                    f"Congratulations to {champion} for winning {tourn.name} "
+                    f"({tourn.prize_pool_kzt:,} ₸ prize pool)!"
+                ),
+            },
+        )
+    await record_audit(
+        session,
+        "TOURNAMENT_ADVANCE",
+        tourn.name,
+        f"Match {body.match_id} winner: {body.winner}" + (" (CHAMPION)" if champion else ""),
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "status": tourn.status,
+        "champion": tourn.champion,
+        "bracket": updated_bracket,
+    }
+
+
+@admin_v2_router.delete("/tournaments/{tournament_id}")
+async def delete_tournament(tournament_id: str, session: SessionDep) -> dict[str, Any]:
+    try:
+        tourn = await session.get(Tournament, uuid.UUID(tournament_id))
+    except Exception:
+        tourn = None
+    if not tourn:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+    name = tourn.name
+    await session.delete(tourn)
+    await record_audit(session, "TOURNAMENT_DELETED", name, "Removed by admin")
+    await session.commit()
+    return {"ok": True, "detail": f"Tournament '{name}' deleted"}
+
+
+# ------------------------------------------------------------------
+# 6. Audit Log & Bulk Arena Actions
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/audit-logs")
+async def list_audit_logs(session: SessionDep) -> list[dict[str, Any]]:
+    logs = (
+        await session.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(100))
+    ).all()
+    return [
+        {
+            "id": str(entry.id),
+            "actor": entry.actor,
+            "action": entry.action,
+            "target": entry.target,
+            "details": entry.details,
+            "created_at": entry.created_at.isoformat() if entry.created_at else None,
+        }
+        for entry in logs
+    ]
+
+
+@admin_v2_router.post("/bulk/wake-offline")
+async def bulk_wake_offline_pcs(
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Send Wake-on-LAN magic packets to all offline PCs that have a recorded MAC address."""
+    states = manager.get_all_states()
+    woken: list[str] = []
+    for pc_id, st in states.items():
+        if (
+            not st.get("online")
+            and st.get("mac_address")
+            and manager.send_wake_on_lan(st["mac_address"])
+        ):
+            woken.append(pc_id)
+    await record_audit(
+        session, "BULK_WAKE_LAN", "Offline Fleet", f"Sent WoL packets to {len(woken)} station(s)"
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "woken_count": len(woken),
+        "stations": woken,
+        "detail": f"Dispatched Wake-on-LAN to {len(woken)} offline station(s).",
+    }
+
+
+@admin_v2_router.post("/bulk/lock-all")
+async def bulk_lock_all_pcs(
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Emergency / Closing-Time Lock All active gaming stations."""
+    now_utc = datetime.now(UTC)
+    active_sessions = (
+        await session.scalars(
+            select(GamingSession).where(
+                GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED])
+            )
+        )
+    ).all()
+    for s in active_sessions:
+        s.status = SessionStatus.COMPLETED
+        s.remaining_seconds = 0
+        s.end_time = now_utc
+
+    busy_pcs = (await session.scalars(select(Pc).where(Pc.session_status == "BUSY"))).all()
+    for pc in busy_pcs:
+        pc.session_status = "FREE"
+        pc.current_user_id = None
+        pc.remaining_seconds = 0
+        pc.current_game = None
+
+    dispatched = await manager.broadcast_command("LOCK")
+    for pc_id in list(manager.get_all_states().keys()):
+        manager.update_telemetry(
+            pc_id,
+            {"status": "FREE", "current_user": None, "remaining_seconds": 0, "is_paused": False},
+        )
+    await record_audit(
+        session,
+        "BULK_LOCK_ALL",
+        "All Stations",
+        f"Closed {len(active_sessions)} sessions, dispatched LOCK to {dispatched} connected PC(s)",
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "closed_sessions": len(active_sessions),
+        "dispatched": dispatched,
+        "detail": f"All stations locked ({len(active_sessions)} sessions closed).",
+    }

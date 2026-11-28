@@ -127,3 +127,102 @@ class CashierShift(Base):
     order_revenue_kzt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_revenue_kzt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     notes: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class PromoCode(Base):
+    """Promotional voucher codes redeemable by players for bonus balance or extra time."""
+
+    __tablename__ = "promo_codes"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    code: Mapped[str] = mapped_column(String(40), nullable=False, unique=True, index=True)
+    reward_type: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="BONUS_KZT"
+    )  # BONUS_KZT, BONUS_MINUTES
+    value: Mapped[int] = mapped_column(Integer, nullable=False, default=500)
+    max_uses: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    used_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expires_at: Mapped[datetime | None] = mapped_column(tz_datetime, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = created_at_column()
+
+
+class PromoRedemption(Base):
+    """Tracks which user redeemed which promo code (one redemption per user per code)."""
+
+    __tablename__ = "promo_redemptions"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    promo_id: Mapped[uuid.UUID] = mapped_column(
+        uuid_fk_type, ForeignKey("promo_codes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        uuid_fk_type, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    redeemed_at: Mapped[datetime] = created_at_column()
+
+
+class BarProduct(Base):
+    """Inventory-tracked food, drink, and combo items sold at the club snack bar."""
+
+    __tablename__ = "bar_products"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    category: Mapped[str] = mapped_column(String(40), nullable=False, default="Drinks")
+    price_kzt: Mapped[int] = mapped_column(Integer, nullable=False, default=1000)
+    stock_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    low_stock_threshold: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    emoji: Mapped[str] = mapped_column(String(16), nullable=False, default="🥤")
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = created_at_column()
+
+
+class Tournament(Base):
+    """Local club esports tournament with registration and single-elimination bracket."""
+
+    __tablename__ = "tournaments"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(140), nullable=False)
+    game: Mapped[str] = mapped_column(String(80), nullable=False, default="Counter-Strike 2")
+    format: Mapped[str] = mapped_column(String(20), nullable=False, default="5v5")
+    entry_fee_kzt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    prize_pool_kzt: Mapped[int] = mapped_column(Integer, nullable=False, default=50000)
+    max_teams: Mapped[int] = mapped_column(Integer, nullable=False, default=8)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="REGISTRATION"
+    )  # REGISTRATION, LIVE, COMPLETED
+    champion: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    starts_at: Mapped[datetime | None] = mapped_column(tz_datetime, nullable=True)
+    bracket_json: Mapped[list[Any]] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = created_at_column()
+
+
+class TournamentEntry(Base):
+    """Registered player or team in a club tournament."""
+
+    __tablename__ = "tournament_entries"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    tournament_id: Mapped[uuid.UUID] = mapped_column(
+        uuid_fk_type, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    team_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    captain_username: Mapped[str] = mapped_column(String(80), nullable=False)
+    seed: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = created_at_column()
+
+
+class AuditLog(Base):
+    """Immutable operator & kiosk activity audit trail for club owners."""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    actor: Mapped[str] = mapped_column(String(80), nullable=False, default="Admin")
+    action: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    target: Mapped[str] = mapped_column(String(120), nullable=False, default="Club")
+    details: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    created_at: Mapped[datetime] = created_at_column()

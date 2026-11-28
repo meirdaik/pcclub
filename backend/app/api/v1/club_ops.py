@@ -3,7 +3,7 @@
 import logging
 import uuid
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -14,8 +14,10 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import SessionDep
 from app.api.v1.pc_ws import _resolve_pc
 from app.core.security import hash_password
+from app.domain.loyalty import calculate_cashback_kzt, compute_loyalty_tier
 from app.models.club import Club, Pc
 from app.models.kiosk import (
+    AuditLog,
     CashierShift,
     GamingSession,
     SessionStatus,
@@ -47,6 +49,7 @@ class CreateUserRequest(BaseModel):
     password: str = Field("123456", min_length=4, max_length=100)
     first_name: str | None = None
     last_name: str | None = None
+    birth_date: date | None = None
     initial_balance_kzt: int = Field(0, ge=0, le=10_000_000)
     payment_method: str = "CASH"
 
@@ -330,24 +333,40 @@ async def list_club_users(
     ).all()
     sess_count_map = {uid: int(cnt) for uid, cnt in sess_counts_rows}
 
-    return [
-        {
-            "id": str(u.id),
-            "username": u.username or u.phone,
-            "phone": u.phone,
-            "email": u.email,
-            "first_name": u.first_name,
-            "last_name": u.last_name,
-            "balance_kzt": u.balance_kzt,
-            "role": u.role,
-            "is_blocked": u.is_blocked,
-            "identity_status": u.identity_status,
-            "active_pc": seated_map.get(u.id),
-            "total_sessions": sess_count_map.get(u.id, 0),
-            "created_at": u.created_at.isoformat() if u.created_at else None,
-        }
-        for u in users
-    ]
+    # Lifetime deposit totals for loyalty tier display
+    dep_rows = (
+        await session.execute(
+            select(Transaction.user_id, func.coalesce(func.sum(Transaction.amount_kzt), 0))
+            .where(Transaction.type == "DEPOSIT", Transaction.amount_kzt > 0)
+            .group_by(Transaction.user_id)
+        )
+    ).all()
+    dep_map = {uid: int(total) for uid, total in dep_rows}
+
+    result_users = []
+    for u in users:
+        tier_info = compute_loyalty_tier(dep_map.get(u.id, 0))
+        result_users.append(
+            {
+                "id": str(u.id),
+                "username": u.username or u.phone,
+                "phone": u.phone,
+                "email": u.email,
+                "first_name": u.first_name,
+                "last_name": u.last_name,
+                "birth_date": u.birth_date.isoformat() if u.birth_date else None,
+                "balance_kzt": u.balance_kzt,
+                "loyalty_tier": tier_info.tier,
+                "cashback_pct": tier_info.cashback_pct,
+                "role": u.role,
+                "is_blocked": u.is_blocked,
+                "identity_status": u.identity_status,
+                "active_pc": seated_map.get(u.id),
+                "total_sessions": sess_count_map.get(u.id, 0),
+                "created_at": u.created_at.isoformat() if u.created_at else None,
+            }
+        )
+    return result_users
 
 
 @admin_ops_router.post("/users", status_code=201)
@@ -374,6 +393,7 @@ async def create_club_user(
         password_hash=hash_password(body.password),
         first_name=body.first_name.strip() if body.first_name else None,
         last_name=body.last_name.strip() if body.last_name else None,
+        birth_date=body.birth_date,
         balance_kzt=body.initial_balance_kzt,
         role="player",
         identity_status=IdentityStatus.UNVERIFIED,
@@ -430,7 +450,25 @@ async def topup_user_balance(
     if body.amount_kzt == 0:
         raise HTTPException(status_code=400, detail="Top-up amount must be non-zero")
 
-    new_balance = user.balance_kzt + body.amount_kzt
+    # Calculate automatic loyalty tier cashback for real deposits (CASH / KASPI / CARD)
+    lifetime_deposits = (
+        await session.scalar(
+            select(func.coalesce(func.sum(Transaction.amount_kzt), 0)).where(
+                Transaction.user_id == user.id,
+                Transaction.type == "DEPOSIT",
+                Transaction.amount_kzt > 0,
+            )
+        )
+    ) or 0
+    tier_info = compute_loyalty_tier(int(lifetime_deposits))
+    cashback_kzt = (
+        calculate_cashback_kzt(body.amount_kzt, int(lifetime_deposits))
+        if body.amount_kzt > 0 and body.method.upper() in ("CASH", "KASPI", "CARD")
+        else 0
+    )
+
+    total_added = body.amount_kzt + cashback_kzt
+    new_balance = user.balance_kzt + total_added
     if new_balance < 0:
         raise HTTPException(
             status_code=400,
@@ -453,6 +491,25 @@ async def topup_user_balance(
         status="SUCCEEDED",
     )
     session.add(tx)
+    if cashback_kzt > 0:
+        session.add(
+            Transaction(
+                user_id=user.id,
+                amount_kzt=cashback_kzt,
+                type="CASHBACK",
+                description=f"{tier_info.tier} Loyalty Cashback (+{tier_info.cashback_pct}%)",
+                status="SUCCEEDED",
+            )
+        )
+    session.add(
+        AuditLog(
+            actor="Cashier",
+            action="WALLET_TOPUP",
+            target=user.username or user.phone,
+            details=f"{body.amount_kzt:+d}₸ ({body.method})"
+            + (f" + {cashback_kzt}₸ cashback" if cashback_kzt > 0 else ""),
+        )
+    )
     await session.commit()
 
     # Push live balance notification to any PC where this player is currently seated
@@ -461,7 +518,7 @@ async def topup_user_balance(
         canonical = f"pc-{int(''.join(filter(str.isdigit, spc.label)) or 1):03d}"
         ws_data = {
             "balance": user.balance_kzt,
-            "added_kzt": body.amount_kzt,
+            "added_kzt": total_added,
             "method": body.method,
         }
         sent = await manager.send_command(canonical, "BALANCE_UPDATE", ws_data)
@@ -469,20 +526,25 @@ async def topup_user_balance(
             await manager.send_command(str(spc.id), "BALANCE_UPDATE", ws_data)
 
     logger.info(
-        "Wallet top-up for %s: %+d₸ (%s) -> new balance: %d₸",
+        "Wallet top-up for %s: %+d₸ (+%d₸ cashback, %s) -> new balance: %d₸",
         user.username,
         body.amount_kzt,
+        cashback_kzt,
         body.method,
         user.balance_kzt,
     )
     return {
         "ok": True,
-        "detail": f"Updated {user.username}'s balance to {user.balance_kzt:,} ₸",
+        "detail": (
+            f"Updated {user.username}'s balance to {user.balance_kzt:,} ₸"
+            + (f" (includes +{cashback_kzt:,} ₸ {tier_info.tier} cashback)" if cashback_kzt > 0 else "")
+        ),
         "data": {
             "user_id": str(user.id),
             "username": user.username,
             "balance_kzt": user.balance_kzt,
-            "added_kzt": body.amount_kzt,
+            "added_kzt": total_added,
+            "cashback_kzt": cashback_kzt,
             "transaction_id": str(tx.id),
         },
     }
