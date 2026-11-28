@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Shield, Cpu, HardDrive, Wifi, Lock, Zap, Monitor, Sparkles, CheckCircle2, KeyRound, BellRing } from 'lucide-react';
@@ -42,8 +42,8 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
 
   const [currentTime, setCurrentTime] = useState<string>('');
   const [currentDate, setCurrentDate] = useState<string>('');
-  const [username, setUsername] = useState('player1');
-  const [password, setPassword] = useState('player123');
+  const [username, setUsername] = useState(import.meta.env.DEV ? 'player1' : '');
+  const [password, setPassword] = useState(import.meta.env.DEV ? 'player123' : '');
   const [tariffs, setTariffs] = useState<TariffPill[]>(DEFAULT_TARIFFS);
   const [selectedTariff, setSelectedTariff] = useState<TariffPill>(DEFAULT_TARIFFS[0]);
   const [payFromWallet, setPayFromWallet] = useState<boolean>(true);
@@ -60,8 +60,10 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
     reservedUntil?: string;
   } | null>(null);
 
-  // Parallax mouse position for Hero Watermark
-  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+  // Ref-driven 60fps parallax watermark + micro-tilt hero cards (zero React re-renders)
+  const watermarkRef = useRef<HTMLDivElement>(null);
+  const leftCardRef = useRef<HTMLDivElement>(null);
+  const rightCardRef = useRef<HTMLDivElement>(null);
 
   // Load live tariffs from backend filtered by station zone
   useEffect(() => {
@@ -163,13 +165,40 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
   }, []);
 
   useEffect(() => {
+    let targetNx = 0;
+    let targetNy = 0;
+    let curNx = 0;
+    let curNy = 0;
+    let rafId = 0;
+
     const handleMouseMove = (e: MouseEvent) => {
-      const x = (e.clientX / window.innerWidth - 0.5) * 40;
-      const y = (e.clientY / window.innerHeight - 0.5) * 40;
-      setMousePos({ x, y });
+      targetNx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
+      targetNy = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
     };
+
+    const tick = () => {
+      curNx += (targetNx - curNx) * 0.08;
+      curNy += (targetNy - curNy) * 0.08;
+      if (watermarkRef.current) {
+        watermarkRef.current.style.transform = `translate3d(${curNx * -22}px, ${curNy * -22}px, 0)`;
+      }
+      const tiltY = (curNx * 2.8).toFixed(2);
+      const tiltX = (-curNy * 2.4).toFixed(2);
+      if (leftCardRef.current) {
+        leftCardRef.current.style.transform = `perspective(1200px) rotateX(${tiltX}deg) rotateY(${tiltY}deg)`;
+      }
+      if (rightCardRef.current) {
+        rightCardRef.current.style.transform = `perspective(1200px) rotateX(${tiltX}deg) rotateY(${tiltY}deg)`;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
     window.addEventListener('mousemove', handleMouseMove, { passive: true });
-    return () => window.removeEventListener('mousemove', handleMouseMove);
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      cancelAnimationFrame(rafId);
+    };
   }, []);
 
   const handleCallReception = async () => {
@@ -293,12 +322,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
     <ParallaxBackground>
       <div style={styles.container}>
         {/* Giant Ambient Watermark */}
-        <div
-          style={{
-            ...styles.giantWatermark,
-            transform: `translate3d(${mousePos.x * -0.5}px, ${mousePos.y * -0.5}px, 0)`,
-          }}
-        >
+        <div ref={watermarkRef} style={styles.giantWatermark}>
           {pcLabel.toUpperCase()}
         </div>
 
@@ -405,9 +429,11 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
         <main style={styles.mainContent}>
           {/* Left Hero Card: Dynamic QR & Station Showcase */}
           <motion.div
+            ref={leftCardRef}
             initial={{ opacity: 0, x: -30 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.5, ease: 'easeOut' }}
+            className="holo-card-edge"
             style={styles.glassCard}
           >
             {reservation?.isReserved ? (
@@ -479,9 +505,11 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
 
           {/* Right Hero Card: Quick Tariffs & Player Login */}
           <motion.div
+            ref={rightCardRef}
             initial={{ opacity: 0, x: 30 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.5, delay: 0.1, ease: 'easeOut' }}
+            className="holo-card-edge"
             style={styles.glassCard}
           >
             <div style={styles.cardHeader}>

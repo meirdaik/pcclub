@@ -7,6 +7,7 @@ import { getAppConfig } from '../services/config';
 import GameCard3D from '../components/GameCard3D';
 import KaspiTopUpModal from '../components/KaspiTopUpModal';
 import TournamentsTab from '../components/TournamentsTab';
+import ParallaxBackground from '../components/ParallaxBackground';
 
 interface DashboardProps {
   session: SessionInfo;
@@ -831,7 +832,8 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
   }
 
   return (
-    <div style={styles.dashboardContainer}>
+    <ParallaxBackground variant="dashboard">
+      <div style={styles.dashboardContainer}>
       {/* Top SENET Shell Header */}
       <header className="glass-panel" style={styles.shellHeader}>
         <div style={styles.brandGroup}>
@@ -1840,7 +1842,8 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
           onRefreshLoyalty={loadLoyalty}
         />
       )}
-    </div>
+      </div>
+    </ParallaxBackground>
   );
 }
 

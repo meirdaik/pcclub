@@ -210,7 +210,7 @@ export interface ElectronAPI {
   systemReboot?: () => Promise<{ success: boolean }>;
   systemShutdown?: () => Promise<{ success: boolean }>;
   exitKiosk: () => void;
-  adminUnlockToWindows?: (pin: string) => Promise<{ success: boolean; error?: string }>;
+  adminUnlockToWindows?: (pin: string) => Promise<{ success: boolean; lockedSeconds?: number; error?: string }>;
   updateHudState?: (state: { pcLabel?: string; remainingSeconds?: number; username?: string }) => void;
   returnToLauncher?: () => void;
   onOpenAdminPinModal?: (callback: () => void) => () => void;

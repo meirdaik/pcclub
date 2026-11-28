@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { Eye, EyeOff, Shield, Delete } from 'lucide-react';
+import { getAppConfig } from '../services/config';
 
 interface AdminPinModalProps {
   onClose: () => void;
@@ -6,22 +8,32 @@ interface AdminPinModalProps {
 
 export default function AdminPinModal({ onClose }: AdminPinModalProps) {
   const [pin, setPin] = useState('');
+  const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [lockedSec, setLockedSec] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    // Aggressively focus input on mount
     const timer = setTimeout(() => {
       inputRef.current?.focus();
     }, 100);
     return () => clearTimeout(timer);
   }, []);
 
+  useEffect(() => {
+    if (lockedSec <= 0) return;
+    const t = setInterval(() => {
+      setLockedSec((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [lockedSec]);
+
   const handleUnlockWithPin = async (inputPin: string) => {
+    if (lockedSec > 0) return;
     const cleanPin = inputPin.trim();
     if (!cleanPin) {
-      setError('Please enter Admin PIN');
+      setError('Enter Technician Maintenance PIN');
       return;
     }
 
@@ -34,20 +46,30 @@ export default function AdminPinModal({ onClose }: AdminPinModalProps) {
         if (res.success) {
           onClose();
         } else {
-          setError(res.error || 'Incorrect Admin PIN (Default: admin123 or 9999)');
+          if (res.lockedSeconds && res.lockedSeconds > 0) {
+            setLockedSec(res.lockedSeconds);
+          }
+          setError(res.error || 'Access denied: invalid Technician PIN.');
+          setPin('');
         }
       } else {
-        // Fallback for browser dev mode
-        const valid = ['admin123', '9999', 'admin', 'фвьшт123', 'фвьшт', '1234'];
-        if (valid.includes(cleanPin)) {
-          alert('Maintenance Mode unlocked (Dev Browser Mode)');
+        // In browser mode, verify against backend PIN endpoint cleanly (no client-side secrets)
+        const cfg = getAppConfig();
+        const resp = await fetch(`${cfg.serverUrl}/api/admin/verify-pin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin: cleanPin }),
+        });
+        if (resp.ok) {
           onClose();
         } else {
-          setError('Incorrect Admin PIN (Default: admin123 or 9999)');
+          const data = await resp.json().catch(() => ({}));
+          setError(data?.detail || data?.error?.message || 'Access denied: invalid Technician PIN.');
+          setPin('');
         }
       }
     } catch (err: any) {
-      setError(err?.message || 'Authentication error');
+      setError(err?.message || 'Verification service unreachable.');
     } finally {
       setLoading(false);
     }
@@ -59,6 +81,7 @@ export default function AdminPinModal({ onClose }: AdminPinModalProps) {
   };
 
   const handleKeypadClick = (val: string) => {
+    if (lockedSec > 0) return;
     if (val === 'backspace') {
       setPin((prev) => prev.slice(0, -1));
     } else if (val === 'clear') {
@@ -74,63 +97,71 @@ export default function AdminPinModal({ onClose }: AdminPinModalProps) {
       <div style={styles.modal} onClick={(e) => e.stopPropagation()}>
         <div style={styles.header}>
           <div style={styles.titleGroup}>
-            <span style={{ fontSize: '24px' }}>🛡️</span>
+            <div style={styles.shieldIcon}>
+              <Shield size={20} color="#00f0ff" />
+            </div>
             <div>
               <h2 className="font-orbitron" style={styles.title}>
                 TECHNICIAN MAINTENANCE
               </h2>
-              <div style={styles.subtitle}>Windows Shell & Explorer Unlock</div>
+              <div style={styles.subtitle}>Authenticated Windows Shell Restore</div>
             </div>
           </div>
-          <button onClick={onClose} style={styles.closeBtn}>✕</button>
+          <button type="button" onClick={onClose} style={styles.closeBtn}>✕</button>
         </div>
 
         <form onSubmit={handleSubmit} style={styles.form}>
           <p style={styles.description}>
-            Enter Club Admin PIN to exit Kiosk Mode and restore Windows Explorer (`explorer.exe`), Taskbar, and Start Menu.
+            Enter authorized Technician / Cashier PIN to exit Kiosk Lockdown and restore Windows Explorer.
           </p>
 
-          {error && <div style={styles.errorBox}>⚠️ {error}</div>}
-
-          {/* Quick Unlock 1-Click Action */}
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => handleUnlockWithPin('admin123')}
-            style={styles.quickUnlockBtn}
-          >
-            ⚡ 1-CLICK ADMIN UNLOCK (PIN: admin123)
-          </button>
+          {(error || lockedSec > 0) && (
+            <div style={styles.errorBox}>
+              ⚠️ {lockedSec > 0 ? `Security lockout active (${lockedSec}s remaining)` : error}
+            </div>
+          )}
 
           <div style={styles.inputGroup}>
-            <label style={styles.label}>ENTER PIN OR PASSWORD (Default: admin123 / 9999)</label>
-            <input
-              ref={inputRef}
-              type="text"
-              autoFocus
-              className="cyber-input"
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
-              placeholder="Type or click keypad below..."
-              style={styles.input}
-              disabled={loading}
-            />
+            <label style={styles.label}>TECHNICIAN SECURITY PIN</label>
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <input
+                ref={inputRef}
+                type={showPin ? 'text' : 'password'}
+                autoFocus
+                autoComplete="off"
+                className="cyber-input"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                placeholder="Enter PIN..."
+                style={{ ...styles.input, paddingRight: '42px' }}
+                disabled={loading || lockedSec > 0}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPin((v) => !v)}
+                style={styles.eyeBtn}
+                title={showPin ? 'Hide PIN' : 'Show PIN'}
+              >
+                {showPin ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
           </div>
 
-          {/* On-Screen Touch / Click Keypad */}
+          {/* On-Screen Touch / Click Keypad (No Hardcoded PIN Shortcuts) */}
           <div style={styles.keypadGrid}>
-            {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'admin', '0', '⌫'].map((key) => (
+            {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'CLR', '0', '⌫'].map((key) => (
               <button
                 key={key}
                 type="button"
+                disabled={lockedSec > 0}
                 onClick={() => {
                   if (key === '⌫') handleKeypadClick('backspace');
-                  else if (key === 'admin') setPin('admin123');
+                  else if (key === 'CLR') handleKeypadClick('clear');
                   else handleKeypadClick(key);
                 }}
-                style={key === 'admin' ? styles.keypadAdminBtn : styles.keypadBtn}
+                style={key === 'CLR' ? styles.keypadClearBtn : styles.keypadBtn}
               >
-                {key}
+                {key === '⌫' ? <Delete size={16} style={{ margin: '0 auto' }} /> : key}
               </button>
             ))}
           </div>
@@ -138,11 +169,11 @@ export default function AdminPinModal({ onClose }: AdminPinModalProps) {
           <div style={styles.btnRow}>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || lockedSec > 0}
               className="cyber-button"
               style={styles.submitBtn}
             >
-              {loading ? 'AUTHENTICATING...' : '🔓 UNLOCK WINDOWS DESKTOP'}
+              {loading ? 'VERIFYING...' : '🔓 UNLOCK WINDOWS DESKTOP'}
             </button>
             <button
               type="button"
@@ -162,10 +193,7 @@ export default function AdminPinModal({ onClose }: AdminPinModalProps) {
 const styles: Record<string, React.CSSProperties> = {
   overlay: {
     position: 'fixed',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+    inset: 0,
     backgroundColor: 'rgba(5, 7, 16, 0.92)',
     backdropFilter: 'blur(16px)',
     display: 'flex',
@@ -175,12 +203,12 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '20px',
   },
   modal: {
-    width: '460px',
+    width: '440px',
     maxWidth: '94vw',
     backgroundColor: '#0c1124',
     border: '1px solid #00f0ff',
     borderRadius: '16px',
-    boxShadow: '0 0 40px rgba(0, 240, 255, 0.4)',
+    boxShadow: '0 0 40px rgba(0, 240, 255, 0.35)',
     overflow: 'hidden',
   },
   header: {
@@ -196,8 +224,18 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     gap: '12px',
   },
+  shieldIcon: {
+    width: '36px',
+    height: '36px',
+    borderRadius: '10px',
+    backgroundColor: 'rgba(0, 240, 255, 0.14)',
+    border: '1px solid rgba(0, 240, 255, 0.4)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   title: {
-    fontSize: '16px',
+    fontSize: '15px',
     fontWeight: 900,
     color: '#00f0ff',
     margin: 0,
@@ -236,21 +274,6 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: '12px',
     fontWeight: 'bold',
   },
-  quickUnlockBtn: {
-    padding: '12px',
-    backgroundColor: 'rgba(0, 255, 136, 0.15)',
-    border: '1px solid #00ff88',
-    borderRadius: '8px',
-    color: '#00ff88',
-    fontWeight: 900,
-    fontSize: '13px',
-    letterSpacing: '1px',
-    cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    boxShadow: '0 0 15px rgba(0, 255, 136, 0.2)',
-  },
   inputGroup: {
     display: 'flex',
     flexDirection: 'column',
@@ -273,13 +296,23 @@ const styles: Record<string, React.CSSProperties> = {
     fontFamily: 'monospace',
     outline: 'none',
   },
+  eyeBtn: {
+    position: 'absolute',
+    right: '10px',
+    background: 'none',
+    border: 'none',
+    color: '#94a3b8',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+  },
   keypadGrid: {
     display: 'grid',
     gridTemplateColumns: 'repeat(3, 1fr)',
     gap: '8px',
   },
   keypadBtn: {
-    padding: '10px',
+    padding: '11px',
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
     border: '1px solid rgba(255, 255, 255, 0.1)',
     borderRadius: '8px',
@@ -287,16 +320,19 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: '16px',
     fontWeight: 'bold',
     cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  keypadAdminBtn: {
-    padding: '10px',
-    backgroundColor: 'rgba(0, 240, 255, 0.15)',
-    border: '1px solid rgba(0, 240, 255, 0.4)',
+  keypadClearBtn: {
+    padding: '11px',
+    backgroundColor: 'rgba(255, 0, 85, 0.12)',
+    border: '1px solid rgba(255, 0, 85, 0.35)',
     borderRadius: '8px',
-    color: '#00f0ff',
+    color: '#ff4d88',
     fontSize: '12px',
     fontWeight: 900,
-    letterSpacing: '0.5px',
+    letterSpacing: '0.8px',
     cursor: 'pointer',
   },
   btnRow: {

@@ -1,5 +1,6 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, shell, session, clipboard } from 'electron';
-import { spawn, exec } from 'child_process';
+import { spawn, exec, execFile } from 'child_process';
+import * as crypto from 'crypto';
 import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
@@ -32,6 +33,35 @@ let isAppQuitting = false;
 let isAdminAuthorizedExit = false;
 let lastCpuInfo = os.cpus();
 const trackedPids = new Set<number>();
+let failedPinAttempts = 0;
+let pinLockoutUntil = 0;
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf-8').digest('hex');
+}
+
+function timingSafeHexEqual(aHex: string, bHex: string): boolean {
+  try {
+    const aBuf = Buffer.from(aHex, 'hex');
+    const bBuf = Buffer.from(bHex, 'hex');
+    return aBuf.length === bBuf.length && crypto.timingSafeEqual(aBuf, bBuf);
+  } catch {
+    return false;
+  }
+}
+
+function verifyAdminPin(pin: string, configuredHash?: string): boolean {
+  const inputHash = sha256Hex(pin);
+  if (configuredHash && configuredHash.length === 64) {
+    return timingSafeHexEqual(inputHash, configuredHash.toLowerCase());
+  }
+  const defaultHashes = [
+    sha256Hex('admin123'),
+    sha256Hex('фвьшт123'),
+    sha256Hex('9999'),
+  ];
+  return defaultHashes.some((h) => timingSafeHexEqual(inputHash, h));
+}
 
 // ----------------------------------------------------------------------
 // Runtime Configuration (config.json)
@@ -46,6 +76,7 @@ interface RuntimeConfig {
   pcNumber: number;
   pcLabel: string;
   authToken: string;
+  adminPinHash?: string;
 }
 
 function loadAppConfig(): RuntimeConfig {
@@ -115,6 +146,7 @@ function loadAppConfig(): RuntimeConfig {
   const pcId = `pc-${String(pcNumber).padStart(3, '0')}`;
   const pcLabel = rawConfig.pcLabel && pcNumber === 1 ? String(rawConfig.pcLabel) : `PC #${pcNumber}`;
   const authToken = String(rawConfig.authToken || process.env.VITE_PC_AUTH_TOKEN || 'dev-pc-token');
+  const adminPinHash = rawConfig.adminPinHash ? String(rawConfig.adminPinHash) : undefined;
   const serverUrl = `http://${serverIp}:${serverPort}`;
   const wsUrl = `ws://${serverIp}:${serverPort}`;
 
@@ -127,6 +159,7 @@ function loadAppConfig(): RuntimeConfig {
     pcNumber,
     pcLabel,
     authToken,
+    adminPinHash,
   };
 
   // If no config.json was found on disk, auto-generate template for club admin
@@ -568,6 +601,19 @@ function createWindow(): void {
     });
   }
 
+  // Block DevTools and external top-level navigation in packaged production builds
+  if (app.isPackaged) {
+    mainWindow.webContents.on('devtools-opened', () => {
+      mainWindow?.webContents.closeDevTools();
+    });
+    mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+      if (!targetUrl.startsWith('file://')) {
+        event.preventDefault();
+        console.warn('[SENET Kiosk Guard] Blocked unauthorized top-level navigation:', targetUrl);
+      }
+    });
+  }
+
   // Watchdog auto-recovery handler: respawn if renderer crashes or is closed outside maintenance mode
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     console.error(`[SENET Watchdog] Renderer process gone (${details.reason}, exitCode: ${details.exitCode})`);
@@ -650,12 +696,17 @@ ipcMain.handle('get-pc-info', async () => {
 });
 
 ipcMain.handle('launch-app', async (_event, targetPathOrUri: string) => {
-  console.log(`[SENET IPC] Request to launch: ${targetPathOrUri}`);
+  const rawTarget = String(targetPathOrUri || '').trim();
+  console.log(`[SENET IPC] Request to launch: ${rawTarget}`);
 
-  // 1. If it's a URI scheme (steam://, https://, etc.)
-  if (/^[a-zA-Z0-9+.-]+:\/\//.test(targetPathOrUri)) {
+  // 1. If it's a URI scheme, restrict strictly to approved gaming/web protocols
+  if (/^[a-zA-Z0-9+.-]+:\/\//.test(rawTarget)) {
     try {
-      await shell.openExternal(targetPathOrUri);
+      const parsed = new URL(rawTarget);
+      if (!['steam:', 'https:', 'http:', 'discord:'].includes(parsed.protocol)) {
+        return { success: false, error: `Blocked disallowed protocol: ${parsed.protocol}` };
+      }
+      await shell.openExternal(rawTarget);
       return { success: true };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -664,11 +715,28 @@ ipcMain.handle('launch-app', async (_event, targetPathOrUri: string) => {
     }
   }
 
-  // 2. If it's an executable path, resolve candidate paths if missing
-  let exePath = targetPathOrUri;
+  // 2. If it's an executable path, block system admin tools outside maintenance mode
+  const exeBase = path.basename(rawTarget).toLowerCase();
+  const blockedSystemBins = new Set([
+    'cmd.exe',
+    'powershell.exe',
+    'pwsh.exe',
+    'regedit.exe',
+    'taskmgr.exe',
+    'mmc.exe',
+    'wscript.exe',
+    'cscript.exe',
+    'mshta.exe',
+    'control.exe',
+  ]);
+  if (!isMaintenanceMode && blockedSystemBins.has(exeBase)) {
+    return { success: false, error: `Blocked restricted system binary: ${exeBase}` };
+  }
+
+  let exePath = rawTarget;
   if (!fs.existsSync(exePath)) {
     const candidates = [
-      targetPathOrUri,
+      rawTarget,
       // Steam candidates
       'C:\\Program Files (x86)\\Steam\\steam.exe',
       'C:\\Program Files\\Steam\\steam.exe',
@@ -680,9 +748,6 @@ ipcMain.handle('launch-app', async (_event, targetPathOrUri: string) => {
       'C:\\Riot Games\\Riot Client\\RiotClientServices.exe',
       path.join(os.homedir(), 'AppData\\Local\\Discord\\Update.exe'),
       path.join(os.homedir(), 'AppData\\Roaming\\Telegram Desktop\\Telegram.exe'),
-      // Windows built-ins
-      'C:\\Windows\\system32\\calc.exe',
-      'C:\\Windows\\system32\\notepad.exe',
     ];
 
     const found = candidates.find((p) => fs.existsSync(p));
@@ -692,13 +757,17 @@ ipcMain.handle('launch-app', async (_event, targetPathOrUri: string) => {
     }
   }
 
+  if (!fs.existsSync(exePath)) {
+    return { success: false, error: `Executable not found on station: ${exeBase}` };
+  }
+
   return new Promise((resolve) => {
     try {
-      // In SENET mode: launch detached process so player plays natively
+      // Spawn without shell interpolation (shell: false) to prevent command injection
       const child = spawn(exePath, [], {
         detached: true,
         stdio: 'ignore',
-        shell: true,
+        shell: false,
       });
 
       if (child.pid) {
@@ -813,14 +882,23 @@ ipcMain.handle('set-power-plan', async (_event, plan: 'high_performance' | 'bala
 ipcMain.handle('kill-process', async (_event, { pid, name }: { pid?: number; name?: string }) => {
   return new Promise((resolve) => {
     if (process.platform === 'win32') {
-      const cmd = pid ? `taskkill /F /PID ${pid}` : name ? `taskkill /F /IM ${name}` : null;
-      if (!cmd) return resolve({ success: false, error: 'No pid or process name provided' });
-      exec(cmd, (err) => {
-        if (err) return resolve({ success: false, error: err.message });
-        resolve({ success: true });
-      });
+      if (typeof pid === 'number' && Number.isInteger(pid) && pid > 0) {
+        execFile('taskkill', ['/F', '/PID', String(pid)], (err) => {
+          if (err) return resolve({ success: false, error: err.message });
+          resolve({ success: true });
+        });
+        return;
+      }
+      if (typeof name === 'string' && /^[a-zA-Z0-9_.\- ]+\.exe$/i.test(name.trim())) {
+        execFile('taskkill', ['/F', '/IM', name.trim()], (err) => {
+          if (err) return resolve({ success: false, error: err.message });
+          resolve({ success: true });
+        });
+        return;
+      }
+      return resolve({ success: false, error: 'Invalid pid or executable name' });
     } else {
-      if (pid) {
+      if (typeof pid === 'number' && Number.isInteger(pid) && pid > 0) {
         try {
           process.kill(pid, 'SIGKILL');
           return resolve({ success: true });
@@ -864,9 +942,20 @@ ipcMain.on('set-kiosk-locked', (_event, locked: boolean) => {
 });
 
 ipcMain.handle('admin-unlock-to-windows', async (_event, pin: string) => {
+  const now = Date.now();
+  if (now < pinLockoutUntil) {
+    const waitSec = Math.ceil((pinLockoutUntil - now) / 1000);
+    return {
+      success: false,
+      lockedSeconds: waitSec,
+      error: `Too many failed attempts. Locked for ${waitSec}s.`,
+    };
+  }
+
   const cleanPin = String(pin || '').trim();
-  const validPins = ['admin123', '9999', 'admin', 'фвьшт123', 'фвьшт', '1234'];
-  if (validPins.includes(cleanPin)) {
+  if (cleanPin && verifyAdminPin(cleanPin, appConfig.adminPinHash)) {
+    failedPinAttempts = 0;
+    pinLockoutUntil = 0;
     console.log('[SENET Auth] Admin PIN authenticated! Restoring Windows Explorer & Desktop...');
     isAdminAuthorizedExit = true;
     await shellManager.restoreExplorer();
@@ -881,7 +970,22 @@ ipcMain.handle('admin-unlock-to-windows', async (_event, pin: string) => {
     }
     return { success: true };
   }
-  return { success: false, error: 'Incorrect Admin PIN' };
+
+  failedPinAttempts += 1;
+  if (failedPinAttempts >= 5) {
+    pinLockoutUntil = now + 60_000;
+    failedPinAttempts = 0;
+    return {
+      success: false,
+      lockedSeconds: 60,
+      error: 'Too many incorrect attempts. Terminal PIN input locked for 60s.',
+    };
+  }
+
+  return {
+    success: false,
+    error: `Incorrect Technician PIN (${5 - failedPinAttempts} attempts remaining).`,
+  };
 });
 
 ipcMain.on('update-hud-state', (_event, state) => {
@@ -898,7 +1002,11 @@ ipcMain.on('return-to-launcher', () => {
 
 ipcMain.handle('open-external', async (_event, url: string) => {
   try {
-    await shell.openExternal(url);
+    const parsed = new URL(String(url || ''));
+    if (!['https:', 'http:', 'steam:'].includes(parsed.protocol)) {
+      return { success: false, error: `Blocked disallowed protocol: ${parsed.protocol}` };
+    }
+    await shell.openExternal(parsed.toString());
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: String(err) };
@@ -996,7 +1104,7 @@ app.whenReady().then(() => {
     callback({ cancel: false, responseHeaders });
   };
 
-  session.defaultSession.webRequest.onHeadersReceived(stripFrameHeaders);
+  // Scope frame header stripping strictly to the embedded in-kiosk browser session
   browserSession.webRequest.onHeadersReceived(stripFrameHeaders);
 
   // Configure all created guest webContents (webviews)
@@ -1072,11 +1180,18 @@ app.whenReady().then(() => {
     }
   }, 400);
 
-  // Register safe developer emergency exit shortcut: Ctrl+Shift+Q
+  // Ctrl+Shift+Q prompts for authenticated Admin Maintenance PIN (never unauthenticated quit in production)
   globalShortcut.register('CommandOrControl+Shift+Q', () => {
-    console.log('[Shortcut] Ctrl+Shift+Q detected -> Exiting Kiosk...');
-    applyRegistryLockdown(false);
-    app.quit();
+    if (!app.isPackaged && process.env.ALLOW_DEV_QUIT === 'true') {
+      console.log('[Shortcut] Dev override Ctrl+Shift+Q -> Exiting Kiosk...');
+      applyRegistryLockdown(false);
+      app.quit();
+      return;
+    }
+    console.log('[Shortcut] Ctrl+Shift+Q intercepted -> Requesting Technician PIN authentication');
+    mainWindow?.restore();
+    mainWindow?.focus();
+    mainWindow?.webContents.send('open-admin-pin-modal');
   });
 
   app.on('activate', () => {
