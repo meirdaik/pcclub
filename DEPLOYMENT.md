@@ -59,33 +59,35 @@ $env:PYTHONPATH = "backend"
 
 ## 🎮 Step 2: Deploy Client Software on Gaming PCs
 
-### Option A: Using the Standalone Build (`win-unpacked`)
-1. On the build machine, navigate to:
+### Option A: One-Click LAN Download Portal (Recommended)
+1. On any gaming PC connected to the club LAN/Wi-Fi, open a browser and visit:
    ```
-   desktop/release/win-unpacked/
+   http://<SERVER_LAN_IP>:8000/download
    ```
-2. Copy this entire folder (or share it via local network share `\\SERVER\pcclub`) onto each gaming station (e.g. `C:\PCClub\`).
-3. In that folder, open **`config.json`** with Notepad and configure the station:
+   (Or direct binary download: `http://<SERVER_LAN_IP>:8000/download/kiosk`)
+2. Run **`PCClub-Gaming-Client.exe`**.
+3. Press **`Ctrl + Shift + S`** (or click **`SETUP`**) -> click **`📡 Auto-Detect Server LAN IP`** or enter `<SERVER_LAN_IP>`, pick the station number (`#1`–`#50`), and click **Save & Connect**.
+
+### Option B: Standalone Unpacked / Portable Release
+1. On the build machine, packaged executables are generated in:
+   - `desktop/release/PCClub-Gaming-Client.exe`
+   - `admin-desktop/release/PCClub-Admin-Control.exe`
+2. Place `config.json` next to the executable if pre-configuring stations:
 
 ```json
 {
   "serverIp": "192.168.1.100",
   "serverPort": 8000,
-  "pcId": 1,
+  "pcNumber": 1,
+  "pcId": "pc-001",
   "pcLabel": "PC #1",
   "authToken": "dev-pc-token"
 }
 ```
-*Change `pcId: 1` to `2`, `3`, `4`, etc. for each respective gaming station.*
+*Change `pcNumber` / `pcId` / `pcLabel` for each respective gaming station.*
 
-4. Launch **`PC Club Kiosk.exe`**.
-
-### Option B: Developer / Testing Mode (`electron:dev`)
-If developing locally on a station:
-```powershell
-cd desktop
-npm run electron:dev
-```
+### Option C: Unified Dev & LAN Launcher
+Run **`start-all-dev.bat`** on the main server PC to auto-detect the active LAN IPv4 address, sync `config.json` safely, and start the FastAPI Backend (`:8000`), Admin Cashier Console (`:5174`), and Gaming Kiosk (`:5173`). If Windows Firewall blocks LAN traffic, run **`open-lan-firewall.bat`** as Administrator.
 
 ---
 
@@ -115,34 +117,38 @@ We provide a dedicated **Admin Management Desktop App** (`admin-desktop`) design
 ### 1. Launching on the Cash Desk PC
 - Standalone Portable Executable:
   ```
-  admin-desktop\release\PCClub-Admin-Setup.exe
+  admin-desktop\release\PCClub-Admin-Control.exe
   ```
-- Or unpacked folder:
-  ```
-  admin-desktop\release\win-unpacked\PC Club Admin Console.exe
-  ```
-- Configure `config.json` next to the executable (or click **`⚙️ Server`** inside the app):
+- Or web preview on LAN: `http://<SERVER_LAN_IP>:5174`
+- Configure `config.json` next to the executable (or click **`⚙️ Server`** inside the app and press **`📡 AUTO-DETECT`**):
   ```json
   {
-    "serverIp": "10.72.49.124",
+    "serverIp": "192.168.1.100",
     "serverPort": 8000,
     "clubName": "CYBER ARENA CLUB",
     "cashierName": "Operator"
   }
   ```
 
-### 2. Cashier Console Features
-- **Real-Time Interactive PC Grid:** Free (Green), Busy (Red with live countdown), Alert (Pulsing Yellow), Offline (Gray).
-- **Remote Unlock:** Choose gamer username and tariff duration (+1h, +2h, +3h, Night Pass) to remotely start station sessions.
-- **Remote Add Time:** Extend sessions with 1 click (+30m, +1h).
-- **Force Lock & Process Killer:** Immediately kill game processes via Windows `taskkill` and restore the fullscreen lock shield.
-- **Hardware Telemetry & Process Monitoring:** Live CPU load, RAM usage, GPU utilization, and active game process names reported over LAN.
-- **Remote Power Control:** Initiate remote **Reboot** or **Shutdown** on any client PC.
-- **Dispatch Alert Drawer:** Audio chime and live notification feed when any player presses "Call Admin" or orders food/snacks from their station.
+### 2. Cashier Command Center Features
+- **Grid View & Interactive Arena Floor Map:** Real-time natural-sorted stations (`PC #1..PC #12`) across Standard Hall & VIP Bootcamp Pod — Ready (Green), Busy (Red with live progress bar), Paused (Ice Blue), Reserved (Orange), Alert (Pulsing Yellow), Offline (Gray).
+- **4-Tab PC Command Center (`PcControlModal`):**
+  1. **Session:** Unlock with player wallet autocomplete + payment mode (`CASH`, `KASPI`, `CARD`, `WALLET`), Pause/Resume frozen timer, Extend (`+30m`/`+1h`/`+2h`), Atomic Transfer Player to another PC, Quick Hold Reservation (`15m`/`30m`/`60m`), and Emergency Force Lock.
+  2. **Live 2-Way Chat:** Real-time chat stream with the seated gamer + quick cashier reply chips.
+  3. **Remote Task Manager & Apps:** Live process list with PID/RAM and 1-click **`KILL`**, Remote Game/App Launcher, and Windows Power Plan switcher (`High Performance` / `Balanced` / `Power Saver`).
+  4. **Hardware, BIOS & Power:** CPU/RAM/GPU telemetry, UEFI Secure Boot / TPM 2.0 / Vanguard & FaceIt anti-cheat status, Remote Technician Maintenance Mode toggle, Wake-on-LAN, Reboot, and Shutdown.
+- **Players CRM & Cash Desk Top-Up (`👥 Players`):** Search all members, quick-register walk-in gamers, 1-click Kaspi/Cash/Card wallet top-ups (pushed live to seated PCs via WebSocket), block/unblock accounts, and audit per-player transaction ledgers.
+- **Tariff & Package Manager (`🏷️ Tariffs`):** Create, edit, and deactivate Standard/VIP hourly rates and time packages synced live to Lock Screens.
+- **Club Analytics & Z-Report Archive (`📊 Analytics` & `🧾 Shift`):** Live shift revenue pill, revenue breakdown (Sessions vs Snack Bar vs Deposits), zone utilization bars, top snack bar items, recent transaction ledger, and fiscal Z-Report shift closures.
+- **Snack Bar Dispatch & Broadcasts:** Pending order badge, 1-click `DELIVERED` status updates pushed straight to players' screens, and club-wide broadcast popups.
 
 ---
 
-## 🚨 Emergency Exit & Keyboard Shortcuts
+## 🚨 Emergency Exit, Admin Unlock & Keyboard Shortcuts
 
-- **Emergency Developer Exit:** Press **`Ctrl + Shift + Q`** at any time to close the locked kiosk window and return to Windows desktop.
-- While locked, common bypass shortcuts like `Alt + F4`, `Alt + Tab`, `Ctrl + Esc`, and `Windows Key` are blocked to prevent unauthorized access.
+- **1-Click On-Screen Unlock:** Click **`ADMIN UNLOCK`** in the Lock Screen top bar (or click **`ADMIN: Ctrl+Shift+A`** in the bottom telemetry dock) -> use the on-screen keypad or **`⚡ 1-CLICK ADMIN UNLOCK (PIN: admin123)`**.
+- **Keyboard Shortcuts (English & Russian layouts supported):**
+  - **`Ctrl + Shift + A`** or **`Ctrl + Shift + Q`**: Open Admin Maintenance PIN Modal (`admin123` / `9999` / `фвьшт123`).
+  - **`Ctrl + Shift + S`**: Open Kiosk Station & LAN Connection Setup Modal.
+- **Emergency Desktop Recovery Script:** Run **[unlock-pc.bat](unlock-pc.bat)** from outside the app to terminate `keyBlocker.exe`, restore `explorer.exe`, and clear all kiosk registry locks.
+- While locked, `Win`, `Alt+Tab`, `Alt+F4`, and `Ctrl+Esc` are intercepted by `keyBlocker.exe` (which includes a parent-PID watchdog that auto-terminates whenever the Kiosk closes).
