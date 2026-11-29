@@ -997,6 +997,29 @@ class AdminApiClient {
       return null;
     }
   }
+
+  async fetchPromoRedemptions(
+    limit = 50,
+  ): Promise<
+    Array<{
+      id: string;
+      code: string;
+      reward_type: string;
+      value: number;
+      username: string;
+      redeemed_at: string | null;
+    }>
+  > {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/promos/redemptions?limit=${limit}`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return [];
+      return await res.json();
+    } catch {
+      return [];
+    }
+  }
 }
 
 export const api = new AdminApiClient();

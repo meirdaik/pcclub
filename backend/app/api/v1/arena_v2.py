@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
@@ -1268,7 +1268,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "3.3.0",
+        "version": "3.4.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2432,3 +2432,38 @@ async def export_players_crm_csv(session: SessionDep) -> Response:
             "Content-Disposition": 'attachment; filename="arena-members-crm.csv"',
         },
     )
+
+
+# ------------------------------------------------------------------
+# 14. Arena v3.4: Promo Voucher Redemption Audit Ledger
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/promos/redemptions")
+async def list_promo_redemptions(
+    session: SessionDep,
+    limit: int = Query(50, ge=1, le=200),
+) -> list[dict[str, Any]]:
+    """Return recent promo code redemptions joined with member username and reward details."""
+    rows = (
+        await session.execute(
+            select(PromoRedemption, PromoCode, User)
+            .join(PromoCode, PromoRedemption.promo_id == PromoCode.id)
+            .join(User, PromoRedemption.user_id == User.id)
+            .order_by(PromoRedemption.redeemed_at.desc())
+            .limit(limit)
+        )
+    ).all()
+    return [
+        {
+            "id": str(redemption.id),
+            "code": promo.code,
+            "reward_type": promo.reward_type,
+            "value": promo.value,
+            "username": user.username,
+            "redeemed_at": redemption.redeemed_at.isoformat()
+            if redemption.redeemed_at
+            else None,
+        }
+        for redemption, promo, user in rows
+    ]

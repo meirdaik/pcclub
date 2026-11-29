@@ -2091,6 +2091,38 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
                   <span style={{ ...styles.specVal, color: '#00f0ff' }}>SENET Kiosk Lock Active</span>
                 </div>
               </div>
+
+              <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '14px', marginTop: '4px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 800, color: '#00f0ff', letterSpacing: '1px', marginBottom: '10px', fontFamily: 'var(--font-cyber)' }}>
+                  ARENA CONTROLS &amp; QUICK GUIDE
+                </div>
+                <div style={styles.specGrid}>
+                  <div style={styles.specItem}>
+                    <span style={styles.specKey}>SELF SEAT SWITCH</span>
+                    <span style={{ fontSize: '12px', color: '#cbd5e1' }}>Move free same-zone seat via Session Invoice</span>
+                  </div>
+                  <div style={styles.specItem}>
+                    <span style={styles.specKey}>KASPI QR TOP-UP</span>
+                    <span style={{ fontSize: '12px', color: '#cbd5e1' }}>Instant wallet deposit + Loyalty cashback</span>
+                  </div>
+                  <div style={styles.specItem}>
+                    <span style={styles.specKey}>SQUAD LFG BOARD</span>
+                    <span style={{ fontSize: '12px', color: '#cbd5e1' }}>Find teammates in Tournaments -&gt; Squad LFG</span>
+                  </div>
+                  <div style={styles.specItem}>
+                    <span style={styles.specKey}>HARDWARE HELP DESK</span>
+                    <span style={{ fontSize: '12px', color: '#cbd5e1' }}>Dispatch station fault tickets in Call Admin</span>
+                  </div>
+                  <div style={styles.specItem}>
+                    <span style={styles.specKey}>AUDIO &amp; THEME</span>
+                    <span style={{ fontSize: '12px', color: '#cbd5e1' }}>Switch EN/RU/KZ, Neon Theme, or Mute SFX in top bar</span>
+                  </div>
+                  <div style={styles.specItem}>
+                    <span style={styles.specKey}>KIOSK SHIELD</span>
+                    <span style={{ fontSize: '12px', color: '#cbd5e1' }}>Protected gaming shell (session auto-recovers on reboot)</span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -2771,11 +2803,14 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: 'center',
   },
   specsCard: {
-    width: '750px',
-    padding: '36px',
+    width: '820px',
+    maxWidth: '95vw',
+    maxHeight: '100%',
+    overflowY: 'auto',
+    padding: '30px',
     display: 'flex',
     flexDirection: 'column',
-    gap: '20px',
+    gap: '18px',
   },
   specsTitle: {
     fontSize: '22px',

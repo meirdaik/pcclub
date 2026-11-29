@@ -622,8 +622,15 @@ async def run_e2e() -> None:
     assert "Username,Phone,Balance (KZT)" in crm_csv.decode("utf-8-sig")
     print(" -> [PASS] Members CRM UTF-8 BOM CSV export verified.")
 
+    # 30. Arena v3.4: Promo Voucher Redemption Audit Ledger
+    print("\n[Step 30] Testing Promo Redemption Audit Ledger v3.4...")
+    redemptions = http_get("/api/admin/promos/redemptions")
+    assert isinstance(redemptions, list) and len(redemptions) >= 1
+    assert {"code", "username", "value"}.issubset(redemptions[0].keys())
+    print(f" -> [PASS] Promo redemption audit ledger ({len(redemptions)} rows) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 29 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 30 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

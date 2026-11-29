@@ -10,6 +10,16 @@ interface PromosModalProps {
 
 export default function PromosModal({ onClose, onNotify }: PromosModalProps) {
   const [promos, setPromos] = useState<PromoCodeItem[]>([]);
+  const [redemptions, setRedemptions] = useState<
+    Array<{
+      id: string;
+      code: string;
+      reward_type: string;
+      value: number;
+      username: string;
+      redeemed_at: string | null;
+    }>
+  >([]);
   const [loading, setLoading] = useState(true);
   const [code, setCode] = useState('');
   const [rewardType, setRewardType] = useState<'BONUS_KZT' | 'BONUS_MINUTES'>('BONUS_KZT');
@@ -19,7 +29,12 @@ export default function PromosModal({ onClose, onNotify }: PromosModalProps) {
 
   const loadPromos = useCallback(async () => {
     setLoading(true);
-    setPromos(await api.fetchPromos());
+    const [promoRows, redemptionRows] = await Promise.all([
+      api.fetchPromos(),
+      api.fetchPromoRedemptions(25),
+    ]);
+    setPromos(promoRows);
+    setRedemptions(redemptionRows);
     setLoading(false);
   }, []);
 
@@ -181,6 +196,43 @@ export default function PromosModal({ onClose, onNotify }: PromosModalProps) {
                   </div>
                 );
               })
+            )}
+          </div>
+
+          <div style={styles.createCard}>
+            <div style={styles.sectionLabel}>RECENT VOUCHER REDEMPTIONS ({redemptions.length})</div>
+            {redemptions.length === 0 ? (
+              <div style={{ fontSize: '12px', color: '#94a3b8' }}>No voucher redemptions recorded yet.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '165px', overflowY: 'auto' }}>
+                {redemptions.slice(0, 10).map((r) => (
+                  <div
+                    key={r.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '6px 10px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(255,255,255,0.03)',
+                      fontSize: '12px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span className="font-orbitron" style={{ color: '#00f0ff', fontWeight: 800 }}>{r.code}</span>
+                      <span style={{ color: '#e2e8f0', fontWeight: 600 }}>{r.username}</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <span style={{ color: r.reward_type === 'BONUS_KZT' ? '#00ff88' : '#e0aaff', fontWeight: 700 }}>
+                        {r.reward_type === 'BONUS_KZT' ? `+${r.value.toLocaleString()} ₸` : `+${r.value} MIN`}
+                      </span>
+                      <span style={{ color: '#64748b', fontSize: '11px' }}>
+                        {r.redeemed_at ? new Date(r.redeemed_at).toLocaleString() : 'Just now'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>
