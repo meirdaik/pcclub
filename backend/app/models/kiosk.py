@@ -226,3 +226,21 @@ class AuditLog(Base):
     target: Mapped[str] = mapped_column(String(120), nullable=False, default="Club")
     details: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     created_at: Mapped[datetime] = created_at_column()
+
+
+class MaintenanceTicket(Base):
+    """Hardware, peripheral, or network issue report submitted from a station or cashier."""
+
+    __tablename__ = "maintenance_tickets"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    pc_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    pc_label: Mapped[str] = mapped_column(String(60), nullable=False, default="PC #1")
+    reported_by: Mapped[str] = mapped_column(String(100), nullable=False, default="Player")
+    category: Mapped[str] = mapped_column(String(40), nullable=False, default="Hardware")
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    priority: Mapped[str] = mapped_column(String(20), nullable=False, default="MEDIUM")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN", index=True)
+    resolution_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = created_at_column()
+    resolved_at: Mapped[datetime | None] = mapped_column(tz_datetime, nullable=True)

@@ -74,7 +74,7 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title="PC Club Arena OS API", version="2.0.0", lifespan=_lifespan)
+    app = FastAPI(title="PC Club Arena OS API", version="2.5.0", lifespan=_lifespan)
     register_error_handlers(app)
 
     # Register security middlewares BEFORE CORS so CORS headers still attach to 401/429 responses
@@ -336,9 +336,231 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             (or press <code>Ctrl+Shift+S</code> on a gaming station).<br>
             2. Admin Authentication Shield: <code>{admin_shield}</code> •
             Technician PIN unlock via <code>Ctrl+Shift+A</code>
-            (verified securely in main process / backend with brute-force lockout).
+            (verified securely in main process / backend with brute-force lockout).<br>
+            3. Spectator TV Mode: Open <a href="/tv" style="color:#00f0ff;font-weight:700;">
+            http://{lan_ip}:8000/tv</a> on a 65&quot; lobby display.
         </div>
     </div>
+</body>
+</html>"""
+
+    @app.get("/tv", response_class=HTMLResponse, tags=["spectator"])
+    async def lobby_spectator_tv() -> str:
+        lan_ip = get_local_lan_ip()
+        return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>CYBER ARENA CLUB — LIVE LOBBY DISPLAY</title>
+    <style>
+        * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+        body {{
+            background: radial-gradient(circle at 50% 0%, #151d42 0%, #050712 80%);
+            color: #f8fafc;
+            font-family: 'Segoe UI', Roboto, sans-serif;
+            min-height: 100vh;
+            padding: 28px 36px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }}
+        .topbar {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 16px 24px;
+            border-radius: 16px;
+            background: rgba(13, 18, 38, 0.85);
+            border: 1px solid rgba(0, 240, 255, 0.35);
+            box-shadow: 0 0 32px rgba(0, 240, 255, 0.14);
+        }}
+        .brand {{ font-size: 26px; font-weight: 900; color: #00f0ff; letter-spacing: 2px; }}
+        .clock {{ font-size: 28px; font-weight: 900; color: #fff; font-family: monospace; }}
+        .kpi-row {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }}
+        .kpi {{
+            padding: 18px 22px;
+            border-radius: 14px;
+            background: rgba(13, 18, 38, 0.78);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }}
+        .kpi-lbl {{ font-size: 11px; color: #94a3b8; letter-spacing: 1.5px; font-weight: 700; }}
+        .kpi-val {{ font-size: 32px; font-weight: 900; margin-top: 4px; }}
+        .main-grid {{ display: grid; grid-template-columns: 1.5fr 1fr; gap: 20px; flex: 1; }}
+        .panel {{
+            background: rgba(13, 18, 38, 0.78);
+            border: 1px solid rgba(0, 240, 255, 0.22);
+            border-radius: 16px;
+            padding: 22px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }}
+        .panel-title {{
+            font-size: 14px;
+            font-weight: 900;
+            color: #00f0ff;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+        }}
+        .pc-grid {{
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+            gap: 12px;
+        }}
+        .pc-tile {{
+            padding: 14px;
+            border-radius: 12px;
+            background: rgba(7, 9, 19, 0.85);
+            border: 2px solid #1e2648;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }}
+        .pc-free {{ border-color: #00ff88; box-shadow: 0 0 14px rgba(0, 255, 136, 0.16); }}
+        .pc-busy {{ border-color: #ff0055; box-shadow: 0 0 14px rgba(255, 0, 85, 0.16); }}
+        .pc-off {{ border-color: #334155; opacity: 0.7; }}
+        .row {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 14px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+        }}
+        .marquee {{
+            padding: 12px 20px;
+            border-radius: 12px;
+            background: linear-gradient(90deg, rgba(0,240,255,0.12), rgba(168,85,247,0.16));
+            border: 1px solid rgba(0, 240, 255, 0.28);
+            font-size: 14px;
+            font-weight: 700;
+            color: #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+        }}
+    </style>
+</head>
+<body>
+    <div class="topbar">
+        <div>
+            <div class="brand">🛡️ CYBER ARENA CLUB — LIVE SPECTATOR BOARD</div>
+            <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                Instant Kaspi QR Top-Up • Loyalty Cashback up to 15% • LAN {lan_ip}:8000
+            </div>
+        </div>
+        <div class="clock" id="tv-clock">--:--:--</div>
+    </div>
+
+    <div class="kpi-row">
+        <div class="kpi">
+            <div class="kpi-lbl">READY TO PLAY (FREE)</div>
+            <div class="kpi-val" style="color:#00ff88;" id="kpi-free">--</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-lbl">ACTIVE GAMERS</div>
+            <div class="kpi-val" style="color:#ff0055;" id="kpi-busy">--</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-lbl">ACTIVE TOURNAMENT</div>
+            <div class="kpi-val" style="color:#fbbf24;font-size:22px;" id="kpi-cup">--</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-lbl">ARENA PRIZE POOL</div>
+            <div class="kpi-val" style="color:#00f0ff;" id="kpi-prize">--</div>
+        </div>
+    </div>
+
+    <div class="main-grid">
+        <div class="panel">
+            <div class="panel-title">🎮 Live Station Availability</div>
+            <div class="pc-grid" id="station-grid"></div>
+        </div>
+        <div class="panel">
+            <div class="panel-title">🏅 Hall of Fame Top Gamers</div>
+            <div id="hof-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+        </div>
+    </div>
+
+    <div class="marquee">
+        <span>🎟️ PROMO CODES LIVE ON KIOSK: WELCOME500 (+500₸) • FREE30MIN (+30m)</span>
+        <span style="color:#00f0ff;">ARENA OS v2.5 REAL-TIME TELEMETRY</span>
+    </div>
+
+    <script>
+        function tickClock() {{
+            document.getElementById('tv-clock').textContent = new Date().toLocaleTimeString();
+        }}
+        tickClock();
+        setInterval(tickClock, 1000);
+
+        async function refreshBoard() {{
+            try {{
+                const [boardRes, cupRes, hofRes] = await Promise.all([
+                    fetch('/api/arena/live-board'),
+                    fetch('/api/tournaments'),
+                    fetch('/api/leaderboard'),
+                ]);
+                if (boardRes.ok) {{
+                    const board = await boardRes.json();
+                    const freeEl = document.getElementById('kpi-free');
+                    freeEl.textContent = board.free_pcs + ' / ' + board.total_pcs;
+                    document.getElementById('kpi-busy').textContent = board.busy_pcs;
+                    const grid = document.getElementById('station-grid');
+                    grid.innerHTML = board.stations.map(s => {{
+                        const cls = s.status === 'BUSY' || s.status === 'PAUSED'
+                            ? 'pc-busy'
+                            : (s.status === 'FREE' ? 'pc-free' : 'pc-off');
+                        const badgeColor = s.status === 'FREE'
+                            ? '#00ff88'
+                            : (s.status === 'BUSY' ? '#ff0055' : '#94a3b8');
+                        return '<div class="pc-tile ' + cls + '">'
+                            + '<div style="display:flex;justify-content:space-between;'
+                            + 'font-weight:900;">'
+                            + '<span>' + s.label + '</span>'
+                            + '<span style="font-size:10px;color:#c084fc;">'
+                            + s.zone + '</span>'
+                            + '</div>'
+                            + '<div style="font-size:12px;font-weight:800;color:'
+                            + badgeColor + ';">' + s.status + '</div>'
+                            + '<div style="font-size:11px;color:#94a3b8;">'
+                            + (s.current_game || (s.status === 'FREE' ? 'Open Seat' : 'Standby'))
+                            + '</div></div>';
+                    }}).join('');
+                }}
+                if (cupRes.ok) {{
+                    const cups = await cupRes.json();
+                    const top = cups[0];
+                    if (top) {{
+                        document.getElementById('kpi-cup').textContent = top.name;
+                        const prize = Number(top.prize_pool_kzt).toLocaleString() + ' ₸';
+                        document.getElementById('kpi-prize').textContent = prize;
+                    }} else {{
+                        document.getElementById('kpi-cup').textContent = 'Daily Scrims';
+                        document.getElementById('kpi-prize').textContent = '150,000 ₸';
+                    }}
+                }}
+                if (hofRes.ok) {{
+                    const hof = await hofRes.json();
+                    const list = document.getElementById('hof-list');
+                    list.innerHTML = (hof.players || []).slice(0, 6).map(p => {{
+                        const spend = Number(p.lifetime_spend_kzt).toLocaleString() + ' ₸';
+                        return '<div class="row">'
+                            + '<div><span style="color:#00f0ff;font-weight:900;'
+                            + 'margin-right:8px;">#' + p.rank + '</span>'
+                            + '<b>@' + p.username + '</b> '
+                            + '<span style="font-size:11px;color:' + p.badge_color
+                            + ';">(' + p.tier + ')</span></div>'
+                            + '<div style="color:#00ff88;font-weight:800;">'
+                            + spend + '</div>'
+                            + '</div>';
+                    }}).join('');
+                }}
+            }} catch (e) {{}}
+        }}
+        refreshBoard();
+        setInterval(refreshBoard, 5000);
+    </script>
 </body>
 </html>"""
 
@@ -354,7 +576,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "server_url": f"http://{lan_ip}:8000",
             "ws_url": f"ws://{lan_ip}:8000",
             "local_url": "http://127.0.0.1:8000",
-            "version": "2.0.0",
+            "version": "2.5.0",
         }
 
     return app

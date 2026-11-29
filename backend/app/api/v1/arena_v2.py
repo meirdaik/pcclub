@@ -1,6 +1,8 @@
-"""Phase 2 Arena APIs: Promos, Loyalty, Bar Inventory, Kaspi QR, Curfew, Tournaments, Audit."""
+"""Phase 2 & 3 Arena APIs: Promos, Loyalty, Bar POS, Kaspi QR, Curfew, Tournaments, Tickets & TV."""
 
+import csv
 import hmac
+import io
 import logging
 import secrets
 import uuid
@@ -8,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
@@ -27,6 +29,7 @@ from app.models.kiosk import (
     AuditLog,
     BarProduct,
     GamingSession,
+    MaintenanceTicket,
     PromoCode,
     PromoRedemption,
     SessionStatus,
@@ -142,6 +145,18 @@ class AdvanceMatchRequest(BaseModel):
 
 class VerifyPinRequest(BaseModel):
     pin: str = Field(..., min_length=1, max_length=128)
+
+
+class ReportIssueRequest(BaseModel):
+    reported_by: str = Field("Player", min_length=1, max_length=100)
+    category: str = Field("Hardware", min_length=2, max_length=40)
+    description: str = Field(..., min_length=3, max_length=255)
+    priority: str = Field("MEDIUM", description="LOW, MEDIUM, HIGH")
+
+
+class TicketUpdateRequest(BaseModel):
+    status: str = Field(..., description="OPEN, IN_PROGRESS, or RESOLVED")
+    resolution_note: str | None = Field(None, max_length=255)
 
 
 # ------------------------------------------------------------------
@@ -1243,7 +1258,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "2.0.0",
+        "version": "2.5.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -1251,3 +1266,312 @@ async def get_security_status(
         "curfew_shield": True,
         "audit_events_count": int(audit_count),
     }
+
+
+# ------------------------------------------------------------------
+# 7. Arena v2.5: Hall of Fame Leaderboard, Live Board, Tickets & CSV
+# ------------------------------------------------------------------
+
+
+@public_v2_router.get("/leaderboard")
+async def get_club_leaderboard(session: SessionDep) -> dict[str, Any]:
+    """Return top club players ranked by lifetime spend & sessions with earned badges."""
+    users = (
+        await session.scalars(select(User).where(User.role != "admin", User.is_blocked == False))  # noqa: E712
+    ).all()
+    dep_rows = (
+        await session.execute(
+            select(Transaction.user_id, func.coalesce(func.sum(Transaction.amount_kzt), 0))
+            .where(Transaction.type == "DEPOSIT", Transaction.amount_kzt > 0)
+            .group_by(Transaction.user_id)
+        )
+    ).all()
+    dep_map = {uid: int(total) for uid, total in dep_rows}
+
+    sess_rows = (
+        await session.execute(
+            select(GamingSession.user_id, func.count(GamingSession.id)).group_by(
+                GamingSession.user_id
+            )
+        )
+    ).all()
+    sess_map = {uid: int(cnt) for uid, cnt in sess_rows}
+
+    champions = set(
+        (
+            await session.scalars(
+                select(Tournament.champion).where(Tournament.champion.is_not(None))
+            )
+        ).all()
+    )
+    champ_captains = set(
+        (
+            await session.scalars(
+                select(TournamentEntry.captain_username).where(
+                    TournamentEntry.team_name.in_(champions)
+                )
+            )
+        ).all()
+    ) if champions else set()
+
+    entries: list[dict[str, Any]] = []
+    for u in users:
+        uname = u.username or u.phone
+        spend = dep_map.get(u.id, 0)
+        sessions = sess_map.get(u.id, 0)
+        tier = compute_loyalty_tier(spend)
+        badges: list[str] = []
+        if tier.tier == "Immortal VIP":
+            badges.append("👑 VIP Legend")
+        elif tier.tier == "Gold":
+            badges.append("🥇 Gold Grinder")
+        elif tier.tier == "Silver":
+            badges.append("🥈 Silver Regular")
+        if sessions >= 5:
+            badges.append("🎮 Arena Veteran")
+        if uname in champ_captains:
+            badges.append("🏆 Cup Champion")
+
+        score = spend + sessions * 250
+        entries.append(
+            {
+                "username": uname,
+                "tier": tier.tier,
+                "cashback_pct": tier.cashback_pct,
+                "badge_color": tier.badge_color,
+                "lifetime_spend_kzt": spend,
+                "total_sessions": sessions,
+                "badges": badges,
+                "score": score,
+            }
+        )
+
+    entries.sort(key=lambda r: (r["score"], r["lifetime_spend_kzt"]), reverse=True)
+    for idx, row in enumerate(entries[:15], start=1):
+        row["rank"] = idx
+
+    total_pcs = (await session.scalar(select(func.count(Pc.id)))) or 0
+    busy_pcs = (
+        await session.scalar(select(func.count(Pc.id)).where(Pc.session_status == "BUSY"))
+    ) or 0
+    return {
+        "players": entries[:15],
+        "summary": {
+            "total_pcs": int(total_pcs),
+            "active_sessions": int(busy_pcs),
+            "free_pcs": max(0, int(total_pcs) - int(busy_pcs)),
+            "total_members": len(users),
+        },
+    }
+
+
+@public_v2_router.get("/arena/live-board")
+async def get_public_live_board(
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Return privacy-safe live station availability and zone counts for lobby TV display."""
+    pcs = (await session.scalars(select(Pc))).all()
+    all_states = manager.get_all_states()
+
+    stations: list[dict[str, Any]] = []
+    free_count = 0
+    busy_count = 0
+    for pc in pcs:
+        digits = "".join(filter(str.isdigit, pc.label))
+        canonical = f"pc-{int(digits):03d}" if digits else pc.label.lower()
+        tel = all_states.get(canonical, {})
+        online = bool(tel.get("online", False))
+        raw_status = str(tel.get("status") or pc.session_status or "FREE").upper()
+        if raw_status == "LOCKED":
+            raw_status = "FREE"
+        if pc.session_status == "BUSY":
+            status = "BUSY"
+        elif online and raw_status in ("FREE", "BUSY", "PAUSED", "ALERT", "RESERVED"):
+            status = raw_status
+        elif not online:
+            status = "OFFLINE"
+        else:
+            status = "FREE"
+
+        if status in ("BUSY", "PAUSED"):
+            busy_count += 1
+        elif status == "FREE":
+            free_count += 1
+
+        is_vip = "vip" in (pc.label or "").lower() or (digits and int(digits) > 8)
+        zone_name = "VIP" if is_vip else "Standard"
+        stations.append(
+            {
+                "pc_id": canonical,
+                "label": pc.label,
+                "zone": zone_name,
+                "status": status,
+                "current_game": tel.get("active_game") or pc.current_game,
+                "remaining_seconds": int(tel.get("remaining_seconds") or pc.remaining_seconds or 0),
+                "online": online,
+            }
+        )
+
+    stations.sort(key=lambda s: int("".join(filter(str.isdigit, s["label"])) or 0))
+    return {
+        "total_pcs": len(stations),
+        "free_pcs": free_count,
+        "busy_pcs": busy_count,
+        "stations": stations,
+    }
+
+
+@public_v2_router.post("/pc/{pc_id}/report-issue", status_code=201)
+async def report_station_issue(
+    pc_id: str,
+    body: ReportIssueRequest,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Create a tracked hardware/peripheral maintenance ticket from a gaming station."""
+    pc = await _resolve_pc(session, pc_id)
+    digits = "".join(filter(str.isdigit, pc.label if pc else pc_id))
+    canonical = f"pc-{int(digits):03d}" if digits else pc_id
+    label = pc.label if pc else f"PC #{int(digits)}" if digits else pc_id
+    prio = body.priority.upper() if body.priority.upper() in ("LOW", "MEDIUM", "HIGH") else "MEDIUM"
+
+    ticket = MaintenanceTicket(
+        pc_id=canonical,
+        pc_label=label,
+        reported_by=body.reported_by.strip(),
+        category=body.category.strip(),
+        description=body.description.strip(),
+        priority=prio,
+        status="OPEN",
+    )
+    session.add(ticket)
+    manager.set_alert(canonical, f"[{prio} • {ticket.category}] {ticket.description}")
+    await record_audit(
+        session,
+        "TICKET_CREATED",
+        label,
+        f"[{prio}] {ticket.category}: {ticket.description[:120]}",
+        actor=ticket.reported_by,
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "detail": f"Maintenance ticket logged for {label}. Technician notified!",
+        "ticket": {
+            "id": str(ticket.id),
+            "pc_id": ticket.pc_id,
+            "pc_label": ticket.pc_label,
+            "category": ticket.category,
+            "priority": ticket.priority,
+            "status": ticket.status,
+            "description": ticket.description,
+        },
+    }
+
+
+@admin_v2_router.get("/tickets")
+async def list_maintenance_tickets(session: SessionDep) -> list[dict[str, Any]]:
+    """List hardware/peripheral maintenance tickets (newest first)."""
+    rows = (
+        await session.scalars(
+            select(MaintenanceTicket).order_by(MaintenanceTicket.created_at.desc()).limit(100)
+        )
+    ).all()
+    order_weight = {"OPEN": 0, "IN_PROGRESS": 1, "RESOLVED": 2}
+    rows_sorted = sorted(rows, key=lambda t: order_weight.get(t.status, 3))
+    return [
+        {
+            "id": str(t.id),
+            "pc_id": t.pc_id,
+            "pc_label": t.pc_label,
+            "reported_by": t.reported_by,
+            "category": t.category,
+            "description": t.description,
+            "priority": t.priority,
+            "status": t.status,
+            "resolution_note": t.resolution_note,
+            "created_at": t.created_at.isoformat() if t.created_at else None,
+            "resolved_at": t.resolved_at.isoformat() if t.resolved_at else None,
+        }
+        for t in rows_sorted
+    ]
+
+
+@admin_v2_router.patch("/tickets/{ticket_id}")
+async def update_maintenance_ticket(
+    ticket_id: str,
+    body: TicketUpdateRequest,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Advance or resolve a hardware maintenance ticket."""
+    try:
+        ticket = await session.get(MaintenanceTicket, uuid.UUID(ticket_id))
+    except Exception:
+        ticket = None
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Maintenance ticket not found")
+
+    next_status = body.status.upper()
+    if next_status not in ("OPEN", "IN_PROGRESS", "RESOLVED"):
+        raise HTTPException(status_code=400, detail="Status must be OPEN, IN_PROGRESS, or RESOLVED")
+
+    ticket.status = next_status
+    if body.resolution_note is not None:
+        ticket.resolution_note = body.resolution_note.strip()
+    if next_status == "RESOLVED":
+        ticket.resolved_at = datetime.now(UTC)
+        manager.clear_alert(ticket.pc_id)
+
+    note_suffix = f" ({ticket.resolution_note})" if ticket.resolution_note else ""
+    await record_audit(
+        session,
+        "TICKET_UPDATED",
+        ticket.pc_label,
+        f"Ticket -> {next_status}{note_suffix}",
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "id": str(ticket.id),
+        "status": ticket.status,
+        "detail": f"Ticket on {ticket.pc_label} marked {ticket.status}",
+    }
+
+
+@admin_v2_router.get("/reports/export-csv")
+async def export_financial_ledger_csv(session: SessionDep) -> Response:
+    """Export financial transactions ledger as an Excel-ready UTF-8 BOM CSV file."""
+    rows = (
+        await session.execute(
+            select(Transaction, User.username)
+            .join(User, Transaction.user_id == User.id)
+            .order_by(Transaction.created_at.desc())
+            .limit(2000)
+        )
+    ).all()
+
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(["Timestamp (UTC)", "Player", "Type", "Amount (KZT)", "Description", "Status"])
+    for tx, uname in rows:
+        writer.writerow(
+            [
+                tx.created_at.isoformat() if tx.created_at else "",
+                uname or str(tx.user_id),
+                tx.type,
+                tx.amount_kzt,
+                tx.description,
+                tx.status,
+            ]
+        )
+
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="arena-financial-ledger.csv"',
+        },
+    )

@@ -33,6 +33,13 @@ def http_get(path: str) -> dict | list:
         return json.loads(res.read().decode("utf-8"))
 
 
+def http_get_raw(path: str) -> bytes:
+    url = f"{BASE_HTTP}{path}"
+    with urllib.request.urlopen(url, timeout=5) as res:
+        assert res.status == 200
+        return res.read()
+
+
 def http_request(method: str, path: str, data: dict | None = None) -> dict | list:
     url = f"{BASE_HTTP}{path}"
     body = json.dumps(data).encode("utf-8") if data is not None else None
@@ -470,8 +477,43 @@ async def run_e2e() -> None:
     assert {"KASPI_QR_TOPUP", "BAR_RESTOCK", "TOURNAMENT_ADVANCE", "CASHIER_DESK_UNLOCK"} <= actions
     print(" -> [PASS] Tournament bracket, PIN check, KZ curfew, and audit log verified.")
 
+    # 19. Arena v2.5: Hall of Fame Leaderboard, Live Board & TV Display
+    print("\n[Step 19] Testing Hall of Fame Leaderboard, Live Board & /tv Spectator Display...")
+    hof = http_get("/api/leaderboard")
+    assert isinstance(hof, dict) and len(hof.get("players", [])) >= 1
+    board = http_get("/api/arena/live-board")
+    assert board.get("total_pcs", 0) >= 10  # type: ignore[union-attr]
+    tv_html = http_get_raw("/tv").decode("utf-8")
+    assert "LIVE SPECTATOR BOARD" in tv_html
+    print(" -> [PASS] Leaderboard, Live Board & /tv Spectator page verified.")
+
+    # 20. Arena v2.5: Maintenance Ticket Lifecycle & Excel CSV Financial Export
+    print("\n[Step 20] Testing Maintenance Ticket Desk & Financial CSV Export...")
+    t_res = http_post(
+        f"/api/pc/{TEST_PC_A}/report-issue",
+        {
+            "reported_by": "player1",
+            "category": "Audio",
+            "description": "E2E headset mic static check",
+            "priority": "HIGH",
+        },
+    )
+    ticket_id = t_res["ticket"]["id"]
+    tickets = http_get("/api/admin/tickets")
+    assert any(t["id"] == ticket_id for t in tickets)
+    resolved = http_request(
+        "PATCH",
+        f"/api/admin/tickets/{ticket_id}",
+        {"status": "RESOLVED", "resolution_note": "Replaced headset cable"},
+    )
+    assert resolved.get("status") == "RESOLVED"  # type: ignore[union-attr]
+
+    raw_csv = http_get_raw("/api/admin/reports/export-csv")
+    assert raw_csv.startswith(b"\xef\xbb\xbf"), "Expected UTF-8 BOM for Excel CSV"
+    print(" -> [PASS] Maintenance tickets & UTF-8 BOM CSV export verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 18 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 20 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 
