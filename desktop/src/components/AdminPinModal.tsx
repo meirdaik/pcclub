@@ -18,8 +18,15 @@ export default function AdminPinModal({ onClose }: AdminPinModalProps) {
     const timer = setTimeout(() => {
       inputRef.current?.focus();
     }, 100);
-    return () => clearTimeout(timer);
-  }, []);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onClose]);
 
   useEffect(() => {
     if (lockedSec <= 0) return;

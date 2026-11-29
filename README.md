@@ -1,67 +1,84 @@
-# PC Club
+# PC Club — Esports Arena OS v2.0
 
-Management system for PC clubs in Kazakhstan: backend API, customer mobile app, admin panel and
-(later) a Windows client for club PCs. See [CLAUDE.md](CLAUDE.md) for architecture, conventions
-and the roadmap. The backend and a first version of the mobile app exist so far.
+A complete, production-hardened management suite for modern gaming clubs and cyber arenas (built for Kazakhstan & CIS club operations): **FastAPI Backend**, **Windows Kiosk Gaming Shell**, **Cashier & Admin Command Console**, and **React Native / Expo Mobile Client**.
 
-## Mobile app quick start
+---
 
-With the backend running (see below) and demo data seeded (`python -m app.cli seed-demo`):
+## Architecture & Applications
 
-```bash
-cd mobile
-npm install
-npm run web      # browser preview at http://localhost:8081
-npm start        # QR code for Expo Go on a phone
+| Component | Path | Purpose |
+| :--- | :--- | :--- |
+| **Backend API & WS Server** | [`backend/`](backend/) | FastAPI + SQLAlchemy Async ORM (SQLite dev / PostgreSQL 17 prod), real-time PC WebSocket orchestration, wallet ledger, tariffs, promos, bar inventory POS, tournaments, KZ 22:00 curfew compliance, and immutable audit log. |
+| **Gaming Station Kiosk** | [`desktop/`](desktop/) | Electron + React kiosk shell (`PCClub-Gaming-Client.exe`) with hardware key blocker, dynamic anti-replay QR unlock, self-service Kaspi QR top-up, promo voucher redemptions, loyalty tiers, live stock bar ordering, in-app browser, 3D parallax cards, and crash recovery. |
+| **Admin & Cashier Console** | [`admin-desktop/`](admin-desktop/) | Electron + React cashier dashboard (`PCClub-Admin-Control.exe`) featuring Grid & Floor Map views, Players CRM + loyalty tiers, Promos, Bar POS stock control, Esports Brackets, KZ 22:00 Curfew Shield, Z-Report shifts, live 3D hover station cards, and Cashier Desk Lock (`Ctrl+L`). |
+| **Customer Mobile App** | [`mobile/`](mobile/) | Expo / React Native mobile client with booking slots, IIN age-rule validation, wallet deposits, and QR station unlocking. |
+
+---
+
+## Security Architecture (v2.0)
+
+1. **HTTP Security Headers & CORS** (`backend/app/core/security_middleware.py`):
+   - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and `X-XSS-Protection` attached globally.
+   - Strict LAN/localhost CORS regex in `dev`; disabled unless explicitly configured in `prod`.
+2. **Sliding-Window Rate Limiter**:
+   - Per-IP sliding window (`40 req / 60s`, returning HTTP `429` with `Retry-After`) protecting unlock, QR-unlock, promo redeem, Kaspi top-up init, PIN verify, OTP, and admin login endpoints.
+3. **Production Secret & Token Enforcement**:
+   - `Settings` (`backend/app/core/config.py`) rejects default `jwt_secret`, `iin_hash_pepper`, missing `iin_encryption_key`, short/default `pc_auth_token`, missing `admin_api_key`, and default `cashier_pin` when `ENVIRONMENT=prod`.
+   - `AdminTokenMiddleware` enforces `X-Admin-Token` via `hmac.compare_digest` across `/api/admin/*` and `/v1/admin/*` routes when `ADMIN_API_KEY` is configured.
+   - WebSocket `/ws/pc/{pc_id}` verifies station tokens using `hmac.compare_digest` and rejects dev fallback tokens in `prod`.
+4. **Hardened Electron Sandboxes & IPC**:
+   - `desktop/electron/main.ts`: SHA-256 + `crypto.timingSafeEqual` Technician PIN verification with 5-attempt 60s lockout, authenticated `Ctrl+Shift+Q` prompt, protocol allowlists (`steam:`, `https:`, `http:`, `discord:`), restricted system binary blocklist outside Maintenance Mode, `shell: false` spawning, `execFile` process termination, DevTools & external navigation guards in packaged builds.
+   - `admin-desktop/electron/main.ts`: crash guards, strict `http:`/`https:` external URL allowlist, DevTools & top-level navigation lockdown in packaged builds, plus `Ctrl+L` Cashier Desk Lock (`CashierLockOverlay.tsx`).
+5. **Kazakhstan 22:00–06:00 Minor Curfew Shield & Immutable Audit Log**:
+   - Enforces age verification on station unlock during restricted hours and logs financial/compliance/maintenance operations to `audit_logs`.
+
+---
+
+## One-Click LAN Production Startup & Deployment Hub
+
+On the main server PC:
+
+```bat
+start-arena-production.bat
 ```
 
-On a phone, copy `mobile/.env.example` to `mobile/.env`, set `EXPO_PUBLIC_API_URL` to this PC's
-LAN address, and start the API with `--host 0.0.0.0`. In dev the login code is `OTP_FIXED_CODE`
-from `backend/.env`, and payments go through the mock provider.
+This auto-detects your host LAN IPv4 address, syncs client `config.json` files without truncating, starts FastAPI on `0.0.0.0:8000`, and opens either `PCClub-Admin-Control.exe` or the **Unified Deployment Hub**:
 
-## Backend quick start (Windows)
+- **Deployment Portal UI**: `http://<SERVER_LAN_IP>:8000/download` (displays SHA-256 digests & live sizes for both `.exe` installers)
+- **Gaming Kiosk Installer**: `http://<SERVER_LAN_IP>:8000/download/kiosk`
+- **Admin Console Installer**: `http://<SERVER_LAN_IP>:8000/download/admin`
+- **Security Posture Status**: `http://<SERVER_LAN_IP>:8000/api/system/security-status`
 
-1. Install PostgreSQL 17 (once):
+> For multi-PC development with hot-reloading Vite servers, run `start-all-dev.bat`.
 
-   ```bash
-   winget install PostgreSQL.PostgreSQL.17
-   ```
+---
 
-2. Create the databases (psql is in `C:\Program Files\PostgreSQL\17\bin`):
+## Packaging Standalone Windows Portable Executables
 
-   ```bash
-   psql -U postgres -c "CREATE DATABASE pcclub" -c "CREATE DATABASE pcclub_test"
-   ```
+```powershell
+# Package Gaming Kiosk Client -> desktop/release/PCClub-Gaming-Client.exe
+cd desktop
+npm run dist:portable
 
-3. Configure and install, from `backend/`:
+# Package Admin & Cashier Console -> admin-desktop/release/PCClub-Admin-Control.exe
+cd ..\admin-desktop
+npm run dist:portable
+```
 
-   ```bash
-   cp .env.example .env        # then set DATABASE_URL and TEST_DATABASE_URL
-   python -m venv .venv
-   .venv/Scripts/python -m pip install -e ".[dev]"
-   .venv/Scripts/alembic upgrade head
-   ```
+---
 
-4. Run:
+## Automated Verification & Test Suites
 
-   ```bash
-   .venv/Scripts/python -m app.cli seed-demo
-   .venv/Scripts/python -m uvicorn app.main:app --reload
-   ```
+```powershell
+# 1. Backend unit + security tests (198 tests) & Ruff linter
+cd backend
+.\.venv\Scripts\python.exe -m pytest tests/unit -q
+.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py tests/unit/test_arena_v2.py tests/unit/test_security_hardening.py scripts/test_e2e.py
 
-   Open http://127.0.0.1:8000/docs. With the mock providers, the SMS login code is the value of
-   `OTP_FIXED_CODE` (`000000` in `.env.example`) and payments are completed with
-   `POST /v1/payments/mock/{payment_id}/complete`.
+# 2. Live WebSocket + REST End-to-End Suite (requires uvicorn running on :8000)
+.\.venv\Scripts\python.exe scripts/test_e2e.py
 
-5. Test:
-
-   ```bash
-   .venv/Scripts/python -m pytest -rs
-   ```
-
-   Without `TEST_DATABASE_URL` the integration tests can fall back to an embedded PostgreSQL
-   (`pip install -e ".[dev,embedded-pg]"`), but the double-booking tests are skipped there
-   because that server has no `btree_gist` extension.
-
-Alternatively, `docker compose up -d db` starts PostgreSQL 17 with both databases
-(user/password `pcclub`/`pcclub`, port 5432).
+# 3. Mobile domain tests (29 tests)
+cd ..\mobile
+npm test
+```
