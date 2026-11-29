@@ -2018,8 +2018,8 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     width: '100%',
     height: '100%',
-    padding: '20px 30px',
-    gap: '16px',
+    padding: '16px 22px',
+    gap: '14px',
     overflow: 'hidden',
     zIndex: 1,
   },
@@ -2027,8 +2027,9 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: '10px 18px',
-    gap: '12px',
+    flexWrap: 'wrap',
+    padding: '10px 16px',
+    gap: '10px',
   },
   brandGroup: {
     display: 'flex',
@@ -2209,8 +2210,9 @@ const styles: Record<string, React.CSSProperties> = {
   headerRight: {
     display: 'flex',
     alignItems: 'center',
-    gap: '8px',
-    flexShrink: 0,
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: '6px',
   },
   balanceWidget: {
     display: 'flex',
@@ -2235,7 +2237,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: '#10b981',
   },
   headerBtn: {
-    padding: '8px 11px',
+    padding: '7px 10px',
     fontSize: '11px',
     whiteSpace: 'nowrap',
     flexShrink: 0,
