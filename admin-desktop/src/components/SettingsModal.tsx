@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { getAdminConfig, updateAdminConfig } from '../services/config';
 import { api } from '../services/api';
 
@@ -18,6 +18,11 @@ export default function SettingsModal({ onClose, onSaved }: SettingsModalProps) 
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [healthMatrix, setHealthMatrix] = useState<any | null>(null);
+
+  useEffect(() => {
+    api.fetchHealthMatrix().then(setHealthMatrix).catch(() => {});
+  }, []);
 
   const handleAutoDetect = async () => {
     setTesting(true);
@@ -151,6 +156,41 @@ export default function SettingsModal({ onClose, onSaved }: SettingsModalProps) 
               <option value="5000">5000ms (Low network traffic 5s)</option>
             </select>
           </div>
+
+          {healthMatrix && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(0, 240, 255, 0.08)',
+                border: '1px solid rgba(0, 240, 255, 0.25)',
+                fontSize: '11px',
+                color: '#cbd5e1',
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '6px',
+              }}
+            >
+              <div>
+                DB Status:{' '}
+                <strong style={{ color: healthMatrix.db_connected ? '#00ff88' : '#ff2e63' }}>
+                  {healthMatrix.db_connected ? 'ONLINE' : 'ERROR'}
+                </strong>
+              </div>
+              <div>
+                Uptime: <strong style={{ color: '#00f0ff' }}>{healthMatrix.uptime_seconds ?? 0}s</strong>
+              </div>
+              <div>
+                Online PCs:{' '}
+                <strong style={{ color: '#fff' }}>
+                  {healthMatrix.online_pcs}/{healthMatrix.total_pcs}
+                </strong>
+              </div>
+              <div>
+                Active Sessions: <strong style={{ color: '#fbbf24' }}>{healthMatrix.active_sessions}</strong>
+              </div>
+            </div>
+          )}
 
           {testResult && (
             <div

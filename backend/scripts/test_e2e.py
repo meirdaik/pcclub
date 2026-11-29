@@ -615,8 +615,15 @@ async def run_e2e() -> None:
     assert isinstance(hist, dict) and hist.get("total_sessions", 0) >= 1
     print(" -> [PASS] Happy Hour Flash Sale & Player History verified.")
 
+    # 29. Arena v3.3: Members CRM Excel CSV Export
+    print("\n[Step 29] Testing Members CRM CSV Export...")
+    crm_csv = http_get_raw("/api/admin/players/export-csv")
+    assert crm_csv.startswith(b"\xef\xbb\xbf")
+    assert "Username,Phone,Balance (KZT)" in crm_csv.decode("utf-8-sig")
+    print(" -> [PASS] Members CRM UTF-8 BOM CSV export verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 28 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 29 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

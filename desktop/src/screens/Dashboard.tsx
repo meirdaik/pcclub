@@ -438,6 +438,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
   const chatBottomRef = useRef<HTMLDivElement>(null);
 
   const playAlertTone = (freq = 750, count = 2) => {
+    if (cyberSfx.isMuted()) return;
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;

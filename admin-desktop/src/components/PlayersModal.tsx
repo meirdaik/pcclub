@@ -208,6 +208,22 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <button
+              type="button"
+              onClick={async () => {
+                const ok = await api.downloadPlayersCsv();
+                if (ok) {
+                  onNotify('success', 'Members CRM exported (.csv UTF-8 BOM)');
+                } else {
+                  onNotify('error', 'Failed to export members CRM');
+                }
+              }}
+              className="cyber-button secondary"
+              style={{ padding: '8px 12px', fontSize: '11px', borderColor: '#00ff88', color: '#00ff88' }}
+              title="Download all club members as Excel CSV"
+            >
+              📥 EXPORT CSV
+            </button>
+            <button
               onClick={() => setShowRegister((v) => !v)}
               className="cyber-button"
               style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '11px' }}

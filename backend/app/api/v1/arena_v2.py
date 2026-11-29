@@ -1268,7 +1268,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "3.2.0",
+        "version": "3.3.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2376,3 +2376,59 @@ async def get_player_play_history(
             for tx in tx_rows
         ],
     }
+
+
+# ------------------------------------------------------------------
+# 13. Arena v3.3: Club Members CRM CSV Export
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/players/export-csv")
+async def export_players_crm_csv(session: SessionDep) -> Response:
+    """Export non-admin club member roster & loyalty metrics as UTF-8 BOM Excel CSV."""
+    users = (
+        await session.scalars(
+            select(User).where(User.role != "admin").order_by(User.created_at.desc())
+        )
+    ).all()
+
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "Username",
+            "Phone",
+            "Balance (KZT)",
+            "Loyalty Tier",
+            "Lifetime Spend (KZT)",
+            "Cashback %",
+            "Blocked",
+            "Birth Date",
+            "Joined At",
+        ]
+    )
+    for u in users:
+        spend = await get_user_lifetime_spend(session, u.id)
+        tier = compute_loyalty_tier(spend)
+        writer.writerow(
+            [
+                u.username or "",
+                u.phone or "",
+                int(u.balance_kzt or 0),
+                tier.tier,
+                spend,
+                tier.cashback_pct,
+                "YES" if u.is_blocked else "NO",
+                u.birth_date.isoformat() if u.birth_date else "",
+                u.created_at.isoformat() if u.created_at else "",
+            ]
+        )
+
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="arena-members-crm.csv"',
+        },
+    )

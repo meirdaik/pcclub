@@ -964,6 +964,39 @@ class AdminApiClient {
       return false;
     }
   }
+
+  async downloadPlayersCsv(): Promise<boolean> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/players/export-csv`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return false;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `arena-members-crm-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async fetchHealthMatrix(): Promise<any | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/system/health-matrix`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const api = new AdminApiClient();

@@ -1,11 +1,14 @@
-# PC Club — Esports Arena OS v3.2
+# PC Club — Esports Arena OS v3.3
 
 A complete, production-hardened management suite for modern gaming clubs and cyber arenas (built for Kazakhstan & CIS club operations): **FastAPI Backend**, **Windows Kiosk Gaming Shell**, **Cashier & Admin Command Console**, **Lobby Spectator TV Display**, and **React Native / Expo Mobile Client**.
 
 ---
 
-## What's New in Arena OS v3.2 (plus v2.5–v3.1)
+## What's New in Arena OS v3.3 (plus v2.5–v3.2)
 
+- **Club Members CRM CSV Export (`/api/admin/players/export-csv`)**: One-click Excel UTF-8 BOM export of member rosters, phone contacts, balances, loyalty tiers, and lifetime spend directly from `PlayersModal`.
+- **Settings Live Cluster Telemetry (`SettingsModal` + `/api/system/health-matrix`)**: View DB connectivity, server uptime, online station count, and active sessions right inside Admin Server Configuration.
+- **Global SFX Mute Parity**: Kiosk low-time audio alerts honor the player's UI SFX mute preference.
 - **Player & Admin Play History Viewers (`PlayersModal` & `TournamentsTab`)**: Cashiers toggle between `Wallet Ledger` and `Session History` inside `PlayersModal`, while players browse their own recent stations, games, and play counts in `Tournaments -> Play History`.
 - **Happy Hour Flash Sale Engine (`POST /api/admin/happy-hour` & `/api/arena/happy-hour`)**: Cashiers activate live percentage flash sales (`-10%`, `-20%`, `-30%`) inside `TariffsModal`, broadcasting alerts to online kiosks, lighting up a glowing flash-sale ribbon on `LockScreen`, and posting to the Live Arena Ticker.
 - **Player Play History API (`GET /api/players/{username}/history`)**: Itemized history endpoint tracking each member's recent station sessions and financial transactions.
@@ -97,12 +100,12 @@ npm run dist:portable
 ## Automated Verification & Test Suites
 
 ```powershell
-# 1. Backend unit + security tests (205 tests) & Ruff linter
+# 1. Backend unit + security tests (206 tests) & Ruff linter
 cd backend
 .\.venv\Scripts\python.exe -m pytest tests/unit -q
-.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py app/models/__init__.py app/main.py tests/unit/test_arena_v2.py tests/unit/test_arena_v25.py tests/unit/test_arena_v26.py tests/unit/test_arena_v27.py tests/unit/test_arena_v29.py tests/unit/test_arena_v30.py tests/unit/test_arena_v31.py tests/unit/test_security_hardening.py scripts/test_e2e.py
+.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py app/models/__init__.py app/main.py tests/unit/test_arena_v2.py tests/unit/test_arena_v25.py tests/unit/test_arena_v26.py tests/unit/test_arena_v27.py tests/unit/test_arena_v29.py tests/unit/test_arena_v30.py tests/unit/test_arena_v31.py tests/unit/test_arena_v33.py tests/unit/test_security_hardening.py scripts/test_e2e.py
 
-# 2. Live WebSocket + REST End-to-End Suite (28 steps; requires uvicorn running on :8000)
+# 2. Live WebSocket + REST End-to-End Suite (29 steps; requires uvicorn running on :8000)
 .\.venv\Scripts\python.exe scripts/test_e2e.py
 
 # 3. Mobile domain tests (29 tests)
