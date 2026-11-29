@@ -1,11 +1,14 @@
-# PC Club — Esports Arena OS v2.5
+# PC Club — Esports Arena OS v2.6
 
 A complete, production-hardened management suite for modern gaming clubs and cyber arenas (built for Kazakhstan & CIS club operations): **FastAPI Backend**, **Windows Kiosk Gaming Shell**, **Cashier & Admin Command Console**, **Lobby Spectator TV Display**, and **React Native / Expo Mobile Client**.
 
 ---
 
-## What's New in Arena OS v2.5
+## What's New in Arena OS v2.6 & v2.5
 
+- **Itemized Session Invoice Modal (`GET /api/pc/{pc_id}/active-receipt`)**: Players view real-time time charges, snack bar orders, wallet balance, loyalty cashback %, and can print or confirm checkout right on Lock & Exit.
+- **Zone Bonus Time Compensation (`POST /api/admin/pcs/bulk-extend`)**: Cashiers can grant instant `+10m/+15m/+30m/+60m` bonus compensation across `ALL`, `Standard`, or `VIP` active stations with on-screen popup announcements and audit logging.
+- **High-Load Hardware Telemetry Badges (`thermal_alert`)**: Admin station cards flash a `🔥 HIGH LOAD` badge whenever CPU/RAM >= 95% or GPU >= 98%.
 - **65" Arena Lobby Spectator Display (`/tv`)**: Live auto-refreshing spectator screen showing free/busy seats across Standard & VIP zones, active tournament prize pool, and club Hall of Fame rankings.
 - **Hardware Help Desk & Ticket Lifecycle**: Players report station faults (`Peripherals`, `Audio`, `Display`, `Network`, `Hardware`) by priority (`LOW`/`MEDIUM`/`HIGH`); cashiers triage in `TicketsModal`, switch stations to `Maintenance Mode`, and mark tickets `RESOLVED` cleanly.
 - **Hall of Fame Leaderboard (`/api/leaderboard`)**: Ranked esports member table inside the Kiosk `Tournaments` tab with loyalty tiers, cashback badges, total sessions, and lifetime spend.
@@ -80,12 +83,12 @@ npm run dist:portable
 ## Automated Verification & Test Suites
 
 ```powershell
-# 1. Backend unit + security tests (200 tests) & Ruff linter
+# 1. Backend unit + security tests (201 tests) & Ruff linter
 cd backend
 .\.venv\Scripts\python.exe -m pytest tests/unit -q
-.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py app/models/__init__.py app/main.py tests/unit/test_arena_v2.py tests/unit/test_arena_v25.py tests/unit/test_security_hardening.py scripts/test_e2e.py
+.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py app/models/__init__.py app/main.py tests/unit/test_arena_v2.py tests/unit/test_arena_v25.py tests/unit/test_arena_v26.py tests/unit/test_security_hardening.py scripts/test_e2e.py
 
-# 2. Live WebSocket + REST End-to-End Suite (20 steps; requires uvicorn running on :8000)
+# 2. Live WebSocket + REST End-to-End Suite (22 steps; requires uvicorn running on :8000)
 .\.venv\Scripts\python.exe scripts/test_e2e.py
 
 # 3. Mobile domain tests (29 tests)
