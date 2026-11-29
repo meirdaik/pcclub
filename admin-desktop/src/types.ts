@@ -237,6 +237,20 @@ export interface AuditLogItem {
   created_at?: string | null;
 }
 
+export interface MaintenanceTicketItem {
+  id: string;
+  pc_id: string;
+  pc_label: string;
+  reported_by: string;
+  category: string;
+  description: string;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH' | string;
+  status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | string;
+  resolution_note?: string | null;
+  created_at?: string | null;
+  resolved_at?: string | null;
+}
+
 export interface SecurityStatus {
   environment: string;
   version: string;

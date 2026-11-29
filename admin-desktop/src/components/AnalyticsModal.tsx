@@ -98,7 +98,32 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={async () => {
+                const ok = await api.downloadLedgerCsv();
+                if (ok) {
+                  onNotify?.('success', 'Financial ledger exported (.csv UTF-8 BOM)');
+                } else {
+                  onNotify?.('error', 'Failed to export CSV ledger');
+                }
+              }}
+              className="cyber-button secondary"
+              style={{ padding: '6px 11px', fontSize: '11px', borderColor: '#00ff88', color: '#00ff88' }}
+              title="Download UTF-8 BOM Excel Financial Ledger CSV"
+            >
+              📥 EXPORT CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => window.open(api.getLobbyTvUrl(), '_blank')}
+              className="cyber-button secondary"
+              style={{ padding: '6px 11px', fontSize: '11px', borderColor: '#c084fc', color: '#e9d5ff' }}
+              title="Open 65&quot; Arena Lobby TV Spectator Board"
+            >
+              📺 LOBBY TV
+            </button>
             <button onClick={loadAll} className="cyber-button secondary" style={{ padding: '6px 12px', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '5px' }}>
               <RefreshCw size={13} /> REFRESH
             </button>

@@ -16,9 +16,13 @@ import {
   ShieldAlert,
   ShieldCheck,
   Lock,
+  Wrench,
 } from 'lucide-react';
 import { ClubPc, SecurityStatus } from '../types';
 import { getAdminConfig } from '../services/config';
+import { useAdminLanguage, LangCode } from '../services/i18n';
+import { useAdminTheme, ADMIN_THEME_SWATCHES } from '../services/theme';
+import { adminSfx } from '../services/sfx';
 
 interface HeaderBarProps {
   pcs: ClubPc[];
@@ -35,11 +39,13 @@ interface HeaderBarProps {
   onOpenPromos: () => void;
   onOpenInventory: () => void;
   onOpenTournaments: () => void;
+  onOpenTickets?: () => void;
   onLockDesk: () => void;
   securityStatus?: SecurityStatus | null;
   alertCount: number;
   pendingOrdersCount?: number;
   lowStockCount?: number;
+  openTicketsCount?: number;
   curfewActive?: boolean;
   seatedMinorsCount?: number;
   activeShiftRevenue?: number;
@@ -68,11 +74,13 @@ export default function HeaderBar({
   onOpenPromos,
   onOpenInventory,
   onOpenTournaments,
+  onOpenTickets,
   onLockDesk,
   securityStatus,
   alertCount,
   pendingOrdersCount = 0,
   lowStockCount = 0,
+  openTicketsCount = 0,
   curfewActive = false,
   seatedMinorsCount = 0,
   activeShiftRevenue = 0,
@@ -86,6 +94,9 @@ export default function HeaderBar({
   setSearchQuery,
 }: HeaderBarProps) {
   const config = getAdminConfig();
+  const { lang, setLang, t } = useAdminLanguage();
+  const { theme, setTheme } = useAdminTheme();
+  const [muted, setMuted] = useState(adminSfx.isMuted());
   const [clock, setClock] = useState('');
   const [dateStr, setDateStr] = useState('');
   const [detectedLanIp, setDetectedLanIp] = useState<string | null>(null);
@@ -209,20 +220,20 @@ export default function HeaderBar({
             </button>
           )}
 
-          <button onClick={onOpenPlayers} className="cyber-button secondary" style={styles.toolBtn} title="Players CRM & Balance Top-Up">
-            <Users size={13} /> Players
+          <button onClick={() => { adminSfx.playClick(); onOpenPlayers(); }} className="cyber-button secondary" style={styles.toolBtn} title="Players CRM & Balance Top-Up">
+            <Users size={13} /> {t('players')}
           </button>
 
-          <button onClick={onOpenPromos} className="cyber-button secondary" style={styles.toolBtn} title="Promo Codes & Bonus Vouchers">
-            <Ticket size={13} /> Promos
+          <button onClick={() => { adminSfx.playClick(); onOpenPromos(); }} className="cyber-button secondary" style={styles.toolBtn} title="Promo Codes & Bonus Vouchers">
+            <Ticket size={13} /> {t('promos')}
           </button>
 
-          <button onClick={onOpenTournaments} className="cyber-button secondary" style={styles.toolBtn} title="Esports Tournaments & Live Brackets">
-            <Trophy size={13} /> Cups
+          <button onClick={() => { adminSfx.playClick(); onOpenTournaments(); }} className="cyber-button secondary" style={styles.toolBtn} title="Esports Tournaments & Live Brackets">
+            <Trophy size={13} /> {t('cups')}
           </button>
 
           <button
-            onClick={onOpenInventory}
+            onClick={() => { adminSfx.playClick(); onOpenInventory(); }}
             className="cyber-button secondary"
             style={{
               ...styles.toolBtn,
@@ -231,19 +242,35 @@ export default function HeaderBar({
             }}
             title="Bar POS Inventory & Restock"
           >
-            <Package size={13} /> Stock {lowStockCount > 0 ? `(${lowStockCount}!)` : ''}
+            <Package size={13} /> {t('stock')} {lowStockCount > 0 ? `(${lowStockCount}!)` : ''}
           </button>
 
-          <button onClick={onOpenTariffs} className="cyber-button secondary" style={styles.toolBtn} title="Manage Tariffs & Time Packages">
-            <Tag size={13} /> Tariffs
+          {onOpenTickets && (
+            <button
+              onClick={() => { adminSfx.playClick(); onOpenTickets(); }}
+              className={`cyber-button ${openTicketsCount > 0 ? 'alert-pulse' : 'secondary'}`}
+              style={{
+                ...styles.toolBtn,
+                borderColor: openTicketsCount > 0 ? '#fb923c' : undefined,
+                color: openTicketsCount > 0 ? '#fdba74' : undefined,
+                background: openTicketsCount > 0 ? 'rgba(251, 146, 60, 0.16)' : undefined,
+              }}
+              title="Hardware Maintenance Tickets & Desk Queue"
+            >
+              <Wrench size={13} /> {t('tickets')} {openTicketsCount > 0 ? `(${openTicketsCount})` : ''}
+            </button>
+          )}
+
+          <button onClick={() => { adminSfx.playClick(); onOpenTariffs(); }} className="cyber-button secondary" style={styles.toolBtn} title="Manage Tariffs & Time Packages">
+            <Tag size={13} /> {t('tariffs')}
           </button>
 
-          <button onClick={onOpenAnalytics} className="cyber-button secondary" style={styles.toolBtn} title="Live Analytics, Curfew & Audit Log">
-            <BarChart3 size={13} /> Analytics
+          <button onClick={() => { adminSfx.playClick(); onOpenAnalytics(); }} className="cyber-button secondary" style={styles.toolBtn} title="Live Analytics, Curfew & Audit Log">
+            <BarChart3 size={13} /> {t('analytics')}
           </button>
 
           <button
-            onClick={onOpenOrders}
+            onClick={() => { adminSfx.playClick(); onOpenOrders(); }}
             className={`cyber-button ${pendingOrdersCount > 0 ? 'alert-pulse' : 'secondary'}`}
             style={{
               ...styles.toolBtn,
@@ -253,16 +280,84 @@ export default function HeaderBar({
             }}
             title="Snack Bar Orders"
           >
-            <ShoppingBag size={13} /> Bar {pendingOrdersCount > 0 ? `(${pendingOrdersCount})` : ''}
+            <ShoppingBag size={13} /> {t('bar')} {pendingOrdersCount > 0 ? `(${pendingOrdersCount})` : ''}
           </button>
 
-          <button onClick={onOpenBroadcast} className="cyber-button secondary" style={styles.toolBtn} title="Broadcast Popup to PCs">
-            <Megaphone size={13} /> Broadcast
+          <button onClick={() => { adminSfx.playClick(); onOpenBroadcast(); }} className="cyber-button secondary" style={styles.toolBtn} title="Broadcast Popup to PCs">
+            <Megaphone size={13} /> {t('broadcast')}
           </button>
 
-          <button onClick={onOpenShift} className="cyber-button secondary" style={styles.toolBtn} title="Cashier Shift & Z-Report">
-            <Receipt size={13} /> Shift
+          <button onClick={() => { adminSfx.playClick(); onOpenShift(); }} className="cyber-button secondary" style={styles.toolBtn} title="Cashier Shift & Z-Report">
+            <Receipt size={13} /> {t('shift')}
           </button>
+
+          {/* Compact Language, Theme & SFX Switcher */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '4px 6px', borderRadius: '8px', backgroundColor: 'rgba(7, 9, 19, 0.8)', border: '1px solid var(--border-subtle)' }}>
+            {(['en', 'ru', 'kz'] as LangCode[]).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => {
+                  adminSfx.playClick();
+                  setLang(code);
+                }}
+                style={{
+                  padding: '2px 5px',
+                  fontSize: '10px',
+                  fontWeight: 900,
+                  borderRadius: '4px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  backgroundColor: lang === code ? 'var(--border-neon)' : 'transparent',
+                  color: lang === code ? '#070913' : '#94a3b8',
+                }}
+              >
+                {code.toUpperCase()}
+              </button>
+            ))}
+            <div style={{ width: '1px', height: '13px', backgroundColor: 'rgba(255,255,255,0.12)', margin: '0 2px' }} />
+            {ADMIN_THEME_SWATCHES.map((sw) => (
+              <button
+                key={sw.id}
+                type="button"
+                title={sw.label}
+                onClick={() => {
+                  adminSfx.playClick();
+                  setTheme(sw.id);
+                }}
+                style={{
+                  width: '11px',
+                  height: '11px',
+                  borderRadius: '50%',
+                  border: theme === sw.id ? '2px solid #fff' : '1px solid rgba(255,255,255,0.3)',
+                  backgroundColor: sw.color,
+                  boxShadow: theme === sw.id ? `0 0 8px ${sw.color}` : 'none',
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              />
+            ))}
+            <button
+              type="button"
+              title={muted ? 'Unmute Console SFX' : 'Mute Console SFX'}
+              onClick={() => {
+                const next = !muted;
+                adminSfx.setMuted(next);
+                setMuted(next);
+                if (!next) adminSfx.playClick();
+              }}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                fontSize: '12px',
+                padding: '0 2px',
+                color: muted ? '#64748b' : '#cbd5e1',
+              }}
+            >
+              {muted ? '🔇' : '🔊'}
+            </button>
+          </div>
 
           <button onClick={onRefresh} className="cyber-button secondary" style={styles.iconOnlyBtn} title="Force refresh">
             <RefreshCw size={14} />
@@ -278,7 +373,7 @@ export default function HeaderBar({
             style={styles.toolBtn}
             title="Lock Cashier Console (Ctrl+L)"
           >
-            <Lock size={13} /> Lock
+            <Lock size={13} /> {t('lock')}
           </button>
 
           <div style={styles.clockBox}>
@@ -293,32 +388,32 @@ export default function HeaderBar({
       {/* KPI Stats Strip */}
       <div style={styles.kpiStrip}>
         <div style={styles.kpiCard}>
-          <span style={styles.kpiLabel}>TOTAL STATIONS</span>
+          <span style={styles.kpiLabel}>{t('totalStations')}</span>
           <span style={styles.kpiValue} className="font-orbitron">{total}</span>
         </div>
         <div style={styles.kpiCard}>
-          <span style={{ ...styles.kpiLabel, color: 'var(--status-free)' }}>READY (FREE)</span>
+          <span style={{ ...styles.kpiLabel, color: 'var(--status-free)' }}>{t('readyFree')}</span>
           <span style={{ ...styles.kpiValue, color: 'var(--status-free)' }} className="font-orbitron">{freeCount}</span>
         </div>
         <div style={styles.kpiCard}>
-          <span style={{ ...styles.kpiLabel, color: 'var(--status-busy)' }}>ACTIVE / BUSY</span>
+          <span style={{ ...styles.kpiLabel, color: 'var(--status-busy)' }}>{t('activeBusy')}</span>
           <span style={{ ...styles.kpiValue, color: 'var(--status-busy)' }} className="font-orbitron">{busyCount}</span>
         </div>
         <div style={styles.kpiCard}>
-          <span style={{ ...styles.kpiLabel, color: '#ff9f1c' }}>RESERVED</span>
+          <span style={{ ...styles.kpiLabel, color: '#ff9f1c' }}>{t('reserved')}</span>
           <span style={{ ...styles.kpiValue, color: '#ff9f1c' }} className="font-orbitron">{reservedCount}</span>
         </div>
         <div style={styles.kpiCard}>
-          <span style={{ ...styles.kpiLabel, color: 'var(--status-alert)' }}>ALERTS</span>
+          <span style={{ ...styles.kpiLabel, color: 'var(--status-alert)' }}>{t('alerts')}</span>
           <span style={{ ...styles.kpiValue, color: 'var(--status-alert)' }} className="font-orbitron">{alertCount}</span>
         </div>
         <div style={styles.kpiCard}>
-          <span style={{ ...styles.kpiLabel, color: 'var(--status-offline)' }}>OFFLINE</span>
+          <span style={{ ...styles.kpiLabel, color: 'var(--status-offline)' }}>{t('offline')}</span>
           <span style={{ ...styles.kpiValue, color: 'var(--status-offline)' }} className="font-orbitron">{offlineCount}</span>
         </div>
         <div style={{ ...styles.kpiCard, flex: 1.3 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-            <span style={styles.kpiLabel}>ARENA OCCUPANCY</span>
+            <span style={styles.kpiLabel}>{t('occupancy')}</span>
             <span style={{ fontSize: '13px', fontWeight: 'bold', color: 'var(--border-neon)' }}>{occupancyRate}%</span>
           </div>
           <div style={styles.occupancyTrack}>

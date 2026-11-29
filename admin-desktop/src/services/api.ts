@@ -5,6 +5,7 @@ import {
   ClubAnalytics,
   ClubPc,
   ClubUser,
+  MaintenanceTicketItem,
   MinorCurfewStatus,
   PromoCodeItem,
   SecurityStatus,
@@ -813,6 +814,60 @@ class AdminApiClient {
     });
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, detail: data?.detail };
+  }
+
+  async fetchTickets(status?: string): Promise<MaintenanceTicketItem[]> {
+    try {
+      const qs = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';
+      const res = await fetch(`${this.baseUrl}/api/admin/tickets${qs}`, {
+        headers: this.authHeaders(),
+      });
+      return res.ok ? res.json() : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async updateTicket(
+    ticketId: string,
+    status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED',
+    resolutionNote?: string
+  ): Promise<{ ok: boolean; ticket?: MaintenanceTicketItem; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/tickets/${encodeURIComponent(ticketId)}`, {
+      method: 'PATCH',
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        status,
+        resolution_note: resolutionNote?.trim() || undefined,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, ticket: res.ok ? data : undefined, detail: data?.detail };
+  }
+
+  getLobbyTvUrl(): string {
+    return `${this.baseUrl}/tv`;
+  }
+
+  async downloadLedgerCsv(): Promise<boolean> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/reports/export-csv`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return false;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `arena-financial-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 

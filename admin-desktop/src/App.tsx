@@ -16,6 +16,7 @@ import AnalyticsModal from './components/AnalyticsModal';
 import PromosModal from './components/PromosModal';
 import InventoryModal from './components/InventoryModal';
 import TournamentsModal from './components/TournamentsModal';
+import TicketsModal from './components/TicketsModal';
 import CyberParallaxBg from './components/CyberParallaxBg';
 import CashierLockOverlay from './components/CashierLockOverlay';
 import ToastContainer, { ToastItem } from './components/ToastContainer';
@@ -25,6 +26,7 @@ export default function App() {
   const [tariffs, setTariffs] = useState<Tariff[]>([]);
   const [pendingOrdersCount, setPendingOrdersCount] = useState<number>(0);
   const [lowStockCount, setLowStockCount] = useState<number>(0);
+  const [openTicketsCount, setOpenTicketsCount] = useState<number>(0);
   const [curfewStatus, setCurfewStatus] = useState<MinorCurfewStatus | null>(null);
   const [securityStatus, setSecurityStatus] = useState<SecurityStatus | null>(null);
   const [activeShiftRevenue, setActiveShiftRevenue] = useState<number>(0);
@@ -52,6 +54,7 @@ export default function App() {
   const [isPromosOpen, setIsPromosOpen] = useState<boolean>(false);
   const [isInventoryOpen, setIsInventoryOpen] = useState<boolean>(false);
   const [isTournamentsOpen, setIsTournamentsOpen] = useState<boolean>(false);
+  const [isTicketsOpen, setIsTicketsOpen] = useState<boolean>(false);
 
   const notify = useCallback((type: ToastItem['type'], message: string) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -88,7 +91,7 @@ export default function App() {
 
   const loadData = useCallback(async () => {
     try {
-      const [pcList, tariffList, ordersList, shiftData, barList, curfewData, secData] = await Promise.all([
+      const [pcList, tariffList, ordersList, shiftData, barList, curfewData, secData, ticketsList] = await Promise.all([
         api.fetchPcs(),
         api.fetchTariffs().catch(() => []),
         api.fetchOrders().catch(() => []),
@@ -96,6 +99,7 @@ export default function App() {
         api.fetchBarProducts().catch(() => []),
         api.fetchCurfewStatus().catch(() => null),
         api.fetchSecurityStatus().catch(() => null),
+        api.fetchTickets().catch(() => []),
       ]);
       setPcs(pcList);
       if (tariffList.length > 0) setTariffs(tariffList);
@@ -105,6 +109,9 @@ export default function App() {
       }
       if (Array.isArray(barList)) {
         setLowStockCount(barList.filter((p) => p.low_stock).length);
+      }
+      if (Array.isArray(ticketsList)) {
+        setOpenTicketsCount(ticketsList.filter((t) => t.status !== 'RESOLVED').length);
       }
       if (curfewData) setCurfewStatus(curfewData);
       if (secData) setSecurityStatus(secData);
@@ -160,6 +167,7 @@ export default function App() {
         setIsPromosOpen(false);
         setIsInventoryOpen(false);
         setIsTournamentsOpen(false);
+        setIsTicketsOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -370,11 +378,13 @@ export default function App() {
         onOpenPromos={() => setIsPromosOpen(true)}
         onOpenInventory={() => setIsInventoryOpen(true)}
         onOpenTournaments={() => setIsTournamentsOpen(true)}
+        onOpenTickets={() => setIsTicketsOpen(true)}
         onLockDesk={() => setIsDeskLocked(true)}
         securityStatus={securityStatus}
         alertCount={alertPcs.length}
         pendingOrdersCount={pendingOrdersCount}
         lowStockCount={lowStockCount}
+        openTicketsCount={openTicketsCount}
         curfewActive={Boolean(curfewStatus?.curfew_active)}
         seatedMinorsCount={curfewStatus?.seated_minors?.length || 0}
         activeShiftRevenue={activeShiftRevenue}
@@ -537,6 +547,14 @@ export default function App() {
       )}
 
       {isTournamentsOpen && <TournamentsModal onClose={() => setIsTournamentsOpen(false)} onNotify={notify} />}
+
+      {isTicketsOpen && (
+        <TicketsModal
+          onClose={() => setIsTicketsOpen(false)}
+          onNotify={notify}
+          onUpdated={loadData}
+        />
+      )}
 
       {isDeskLocked && (
         <CashierLockOverlay

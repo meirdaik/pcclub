@@ -14,6 +14,26 @@
   --accent-purple: #9d4edd;
 }
 
+[data-theme="crimson"] {
+  --bg-dark: #11060b;
+  --bg-card: #1d0b14;
+  --bg-card-hover: #29101d;
+  --panel-bg: rgba(29, 11, 20, 0.8);
+  --border-neon: #ff2e63;
+  --border-subtle: #3d182b;
+  --accent-purple: #f59e0b;
+}
+
+[data-theme="emerald"] {
+  --bg-dark: #04100a;
+  --bg-card: #081e13;
+  --bg-card-hover: #0e2d1d;
+  --panel-bg: rgba(8, 30, 19, 0.8);
+  --border-neon: #00ff88;
+  --border-subtle: #144029;
+  --accent-purple: #06b6d4;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
