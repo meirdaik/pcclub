@@ -1020,6 +1020,25 @@ class AdminApiClient {
       return [];
     }
   }
+
+  async fetchBarLowStock(threshold = 5): Promise<{
+    version: string;
+    total_skus: number;
+    low_stock_count: number;
+    out_of_stock_count: number;
+    total_inventory_kzt: number;
+    items: Array<{ id: string; name: string; emoji: string; stock_qty: number }>;
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/bar/low-stock?threshold=${threshold}`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const api = new AdminApiClient();

@@ -1268,7 +1268,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "3.4.0",
+        "version": "3.5.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2467,3 +2467,54 @@ async def list_promo_redemptions(
         }
         for redemption, promo, user in rows
     ]
+
+
+# ------------------------------------------------------------------
+# 15. Arena v3.5: Bar POS Low-Stock Watch & Valuation Summary
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/bar/low-stock")
+async def get_bar_low_stock_report(
+    session: SessionDep,
+    threshold: int = Query(5, ge=0, le=100),
+) -> dict[str, Any]:
+    """Return low-stock/out-of-stock Bar POS SKUs and total active stock valuation in KZT."""
+    products = (
+        await session.scalars(
+            select(BarProduct)
+            .where(BarProduct.is_active == True)  # noqa: E712
+            .order_by(BarProduct.stock_qty.asc(), BarProduct.name.asc())
+        )
+    ).all()
+
+    total_inventory_kzt = sum(
+        int(p.price_kzt or 0) * max(0, int(p.stock_qty or 0)) for p in products
+    )
+    flagged = [
+        p
+        for p in products
+        if int(p.stock_qty or 0) <= max(threshold, int(p.low_stock_threshold or 0))
+    ]
+    out_of_stock_count = sum(1 for p in flagged if int(p.stock_qty or 0) == 0)
+
+    return {
+        "version": "3.5.0",
+        "threshold": threshold,
+        "total_skus": len(products),
+        "low_stock_count": len(flagged),
+        "out_of_stock_count": out_of_stock_count,
+        "total_inventory_kzt": total_inventory_kzt,
+        "items": [
+            {
+                "id": str(p.id),
+                "name": p.name,
+                "category": p.category,
+                "emoji": p.emoji,
+                "price_kzt": int(p.price_kzt or 0),
+                "stock_qty": int(p.stock_qty or 0),
+                "low_stock_threshold": int(p.low_stock_threshold or 5),
+            }
+            for p in flagged
+        ],
+    }

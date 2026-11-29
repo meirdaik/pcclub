@@ -629,8 +629,17 @@ async def run_e2e() -> None:
     assert {"code", "username", "value"}.issubset(redemptions[0].keys())
     print(f" -> [PASS] Promo redemption audit ledger ({len(redemptions)} rows) verified.")
 
+    # 31. Arena v3.5: Bar POS Low-Stock Watch & Inventory Valuation
+    print("\n[Step 31] Testing Bar POS Low-Stock Watch v3.5...")
+    low_stock = http_get("/api/admin/bar/low-stock")
+    assert isinstance(low_stock, dict) and low_stock.get("version") == "3.5.0"
+    assert low_stock.get("total_skus", 0) >= 1 and "total_inventory_kzt" in low_stock
+    skus = low_stock.get("total_skus")
+    val_kzt = low_stock.get("total_inventory_kzt")
+    print(f" -> [PASS] Bar low-stock summary ({skus} SKUs, {val_kzt} KZT) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 30 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 31 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

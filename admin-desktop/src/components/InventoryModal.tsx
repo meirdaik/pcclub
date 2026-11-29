@@ -11,6 +11,12 @@ interface InventoryModalProps {
 
 export default function InventoryModal({ onClose, onNotify, onUpdated }: InventoryModalProps) {
   const [products, setProducts] = useState<BarProductItem[]>([]);
+  const [lowStockReport, setLowStockReport] = useState<{
+    total_inventory_kzt: number;
+    low_stock_count: number;
+    out_of_stock_count: number;
+    items: Array<{ id: string; name: string; emoji: string; stock_qty: number }>;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
@@ -22,7 +28,12 @@ export default function InventoryModal({ onClose, onNotify, onUpdated }: Invento
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
-    setProducts(await api.fetchBarProducts());
+    const [rows, report] = await Promise.all([
+      api.fetchBarProducts(),
+      api.fetchBarLowStock(5),
+    ]);
+    setProducts(rows);
+    setLowStockReport(report);
     setLoading(false);
   }, []);
 
@@ -77,7 +88,7 @@ export default function InventoryModal({ onClose, onNotify, onUpdated }: Invento
                 BAR POS INVENTORY & STOCK CONTROL
               </h2>
               <span style={{ fontSize: '12px', color: lowCount > 0 ? '#ffaa00' : '#94a3b8' }}>
-                {products.length} SKU items • {lowCount > 0 ? `⚠️ ${lowCount} item(s) low on stock` : 'All stock levels healthy'}
+                {products.length} SKU items • {lowStockReport ? `📦 ${lowStockReport.total_inventory_kzt.toLocaleString()} ₸ STOCK VALUE • ` : ''}{lowCount > 0 ? `⚠️ ${lowCount} item(s) low on stock` : 'All stock levels healthy'}
               </span>
             </div>
           </div>
@@ -92,6 +103,30 @@ export default function InventoryModal({ onClose, onNotify, onUpdated }: Invento
         </div>
 
         <div style={styles.body}>
+          {lowStockReport && lowStockReport.low_stock_count > 0 && (
+            <div style={{
+              padding: '10px 14px',
+              borderRadius: '10px',
+              backgroundColor: 'rgba(255,170,0,0.1)',
+              border: '1px solid rgba(255,170,0,0.4)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '8px',
+            }}>
+              <div style={{ fontSize: '12px', color: '#ffdd88', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <AlertTriangle size={15} color="#ffaa00" />
+                <span>
+                  RESTOCK WATCH: {lowStockReport.low_stock_count} low ({lowStockReport.out_of_stock_count} out of stock) — {lowStockReport.items.slice(0, 4).map((i) => `${i.emoji} ${i.name} (${i.stock_qty})`).join(', ')}
+                </span>
+              </div>
+              <span className="font-orbitron" style={{ fontSize: '11px', fontWeight: 800, color: '#00ff88' }}>
+                VALUATION: {lowStockReport.total_inventory_kzt.toLocaleString()} ₸
+              </span>
+            </div>
+          )}
+
           {showAdd && (
             <form onSubmit={handleCreate} style={styles.addForm}>
               <div style={styles.addGrid}>
