@@ -19,21 +19,29 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
   const [busyAction, setBusyAction] = useState(false);
   const [auditFilter, setAuditFilter] = useState('');
   const [digest, setDigest] = useState<any | null>(null);
+  const [hourly, setHourly] = useState<{
+    peak_hour: string;
+    peak_sessions: number;
+    total_sessions: number;
+    hours: Array<{ hour: number; label: string; sessions: number; revenue_kzt: number }>;
+  } | null>(null);
 
   const loadAll = async () => {
     setLoading(true);
-    const [a, s, c, logs, dig] = await Promise.all([
+    const [a, s, c, logs, dig, hr] = await Promise.all([
       api.fetchAnalytics(),
       api.fetchShifts(),
       api.fetchCurfewStatus(),
       api.fetchAuditLogs(),
       api.fetchExecutiveDigest(),
+      api.fetchHourlyActivity(),
     ]);
     setAnalytics(a);
     setShifts(s);
     setCurfew(c);
     setAuditLogs(logs);
     setDigest(dig);
+    setHourly(hr);
     setLoading(false);
   };
 
@@ -395,6 +403,48 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
                         </span>
                       </div>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {hourly && (
+                <div style={{ ...styles.panel, marginTop: '14px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                    <span style={styles.panelTitle}>🔥 24-HOUR PEAK ACTIVITY HEATMAP (v3.6)</span>
+                    <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                      Peak Hour: <strong style={{ color: '#00ff88' }}>{hourly.peak_hour}</strong> ({hourly.peak_sessions} sessions) • Total:{' '}
+                      <strong style={{ color: '#00f0ff' }}>{hourly.total_sessions}</strong>
+                    </span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(24, minmax(0, 1fr))', gap: '4px', alignItems: 'end', height: '74px', paddingTop: '6px' }}>
+                    {hourly.hours.map((b) => {
+                      const maxSess = Math.max(1, ...hourly.hours.map((x) => x.sessions));
+                      const pct = Math.max(8, Math.round((b.sessions / maxSess) * 100));
+                      const isPeak = b.label === hourly.peak_hour && b.sessions > 0;
+                      return (
+                        <div
+                          key={b.hour}
+                          title={`${b.label}: ${b.sessions} sessions • ${b.revenue_kzt.toLocaleString()} ₸`}
+                          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end', gap: '3px' }}
+                        >
+                          <div
+                            style={{
+                              width: '100%',
+                              height: `${b.sessions === 0 ? 10 : pct}%`,
+                              borderRadius: '3px 3px 0 0',
+                              background: isPeak
+                                ? 'linear-gradient(180deg, #00ff88, #00f0ff)'
+                                : b.sessions > 0
+                                  ? 'linear-gradient(180deg, #00f0ff, #3b82f6)'
+                                  : 'rgba(255,255,255,0.07)',
+                            }}
+                          />
+                          <span style={{ fontSize: '9px', color: isPeak ? '#00ff88' : '#64748b', fontWeight: isPeak ? 800 : 500 }}>
+                            {b.hour % 3 === 0 ? String(b.hour).padStart(2, '0') : ''}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

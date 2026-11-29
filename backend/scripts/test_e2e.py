@@ -638,8 +638,16 @@ async def run_e2e() -> None:
     val_kzt = low_stock.get("total_inventory_kzt")
     print(f" -> [PASS] Bar low-stock summary ({skus} SKUs, {val_kzt} KZT) verified.")
 
+    # 32. Arena v3.6: 24-Hour Peak Activity Heatmap
+    print("\n[Step 32] Testing 24-Hour Peak Activity Heatmap v3.6...")
+    heatmap = http_get("/api/admin/analytics/hourly-activity")
+    assert isinstance(heatmap, dict) and heatmap.get("version") == "3.6.0"
+    assert len(heatmap.get("hours", [])) == 24 and heatmap.get("total_sessions", 0) >= 1
+    peak_hr = heatmap.get("peak_hour")
+    print(f" -> [PASS] 24-hour heatmap verified (peak_hour={peak_hr}).")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 31 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 32 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

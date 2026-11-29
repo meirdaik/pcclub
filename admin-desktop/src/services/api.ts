@@ -1039,6 +1039,25 @@ class AdminApiClient {
       return null;
     }
   }
+
+  async fetchHourlyActivity(): Promise<{
+    version: string;
+    timezone: string;
+    total_sessions: number;
+    peak_hour: string;
+    peak_sessions: number;
+    hours: Array<{ hour: number; label: string; sessions: number; revenue_kzt: number }>;
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/analytics/hourly-activity`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const api = new AdminApiClient();

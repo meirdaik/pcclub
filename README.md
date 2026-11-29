@@ -1,11 +1,12 @@
-# PC Club — Esports Arena OS v3.5
+# PC Club — Esports Arena OS v3.6
 
 A complete, production-hardened management suite for modern gaming clubs and cyber arenas (built for Kazakhstan & CIS club operations): **FastAPI Backend**, **Windows Kiosk Gaming Shell**, **Cashier & Admin Command Console**, **Lobby Spectator TV Display**, and **React Native / Expo Mobile Client**.
 
 ---
 
-## What's New in Arena OS v3.5 (plus v2.5–v3.4)
+## What's New in Arena OS v3.6 (plus v2.5–v3.5)
 
+- **24-Hour Peak Activity Heatmap (`/api/admin/analytics/hourly-activity` + `AnalyticsModal`)**: Visual 24-hour session and KZT revenue distribution across club local time (`Asia/Almaty`) with live peak-hour detection.
 - **Bar POS Low-Stock Watch & Inventory Valuation (`/api/admin/bar/low-stock` + `InventoryModal`)**: Real-time low/zero-stock restock alert banner and live KZT stock valuation summary in the Admin Bar POS Inventory Desk.
 - **Promo Voucher Redemption Audit Ledger (`/api/admin/promos/redemptions` + `PromosModal`)**: Live audit trail inside Admin Promo Campaigns tracking which players redeemed each voucher code, reward value, and redemption timestamp.
 - **Kiosk Arena Controls & Quick Guide (`Dashboard` PC Specs tab)**: Player quick-reference matrix for Self Seat Switch, Kaspi QR Top-Up, Squad LFG, Hardware Help Desk, Theme/Audio toggles, and Kiosk Shield.
@@ -103,12 +104,12 @@ npm run dist:portable
 ## Automated Verification & Test Suites
 
 ```powershell
-# 1. Backend unit + security tests (208 tests) & Ruff linter
+# 1. Backend unit + security tests (209 tests) & Ruff linter
 cd backend
 .\.venv\Scripts\python.exe -m pytest tests/unit -q
-.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py app/models/__init__.py app/main.py tests/unit/test_arena_v2.py tests/unit/test_arena_v25.py tests/unit/test_arena_v26.py tests/unit/test_arena_v27.py tests/unit/test_arena_v29.py tests/unit/test_arena_v30.py tests/unit/test_arena_v31.py tests/unit/test_arena_v33.py tests/unit/test_arena_v34.py tests/unit/test_arena_v35.py tests/unit/test_security_hardening.py scripts/test_e2e.py
+.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py app/models/__init__.py app/main.py tests/unit/test_arena_v2.py tests/unit/test_arena_v25.py tests/unit/test_arena_v26.py tests/unit/test_arena_v27.py tests/unit/test_arena_v29.py tests/unit/test_arena_v30.py tests/unit/test_arena_v31.py tests/unit/test_arena_v33.py tests/unit/test_arena_v34.py tests/unit/test_arena_v35.py tests/unit/test_arena_v36.py tests/unit/test_security_hardening.py scripts/test_e2e.py
 
-# 2. Live WebSocket + REST End-to-End Suite (31 steps; requires uvicorn running on :8000)
+# 2. Live WebSocket + REST End-to-End Suite (32 steps; requires uvicorn running on :8000)
 .\.venv\Scripts\python.exe scripts/test_e2e.py
 
 # 3. Mobile domain tests (29 tests)

@@ -1268,7 +1268,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "3.5.0",
+        "version": "3.6.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2517,4 +2517,49 @@ async def get_bar_low_stock_report(
             }
             for p in flagged
         ],
+    }
+
+
+# ------------------------------------------------------------------
+# 16. Arena v3.6: 24-Hour Peak Activity Heatmap
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/analytics/hourly-activity")
+async def get_hourly_activity_heatmap(session: SessionDep) -> dict[str, Any]:
+    """Aggregate club sessions and revenue across 24 local hours for peak planning."""
+    club_tz = ZoneInfo(DEFAULT_TIMEZONE)
+    buckets: list[dict[str, Any]] = [
+        {"hour": h, "label": f"{h:02d}:00", "sessions": 0, "revenue_kzt": 0}
+        for h in range(24)
+    ]
+
+    sessions = (await session.scalars(select(GamingSession))).all()
+    for gs in sessions:
+        dt = gs.start_time
+        if dt is None:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        h = dt.astimezone(club_tz).hour
+        buckets[h]["sessions"] += 1
+
+    txs = (await session.scalars(select(Transaction))).all()
+    for tx in txs:
+        if int(tx.amount_kzt or 0) <= 0 or tx.created_at is None:
+            continue
+        dt = tx.created_at
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        h = dt.astimezone(club_tz).hour
+        buckets[h]["revenue_kzt"] += int(tx.amount_kzt or 0)
+
+    peak_bucket = max(buckets, key=lambda b: (b["sessions"], b["revenue_kzt"]))
+    return {
+        "version": "3.6.0",
+        "timezone": DEFAULT_TIMEZONE,
+        "total_sessions": len(sessions),
+        "peak_hour": peak_bucket["label"],
+        "peak_sessions": peak_bucket["sessions"],
+        "hours": buckets,
     }

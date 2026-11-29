@@ -147,6 +147,6 @@ async def test_verify_pin_and_security_status_endpoints(sec_client: httpx.AsyncC
     status = await sec_client.get("/api/system/security-status")
     assert status.status_code == 200
     payload = status.json()
-    assert payload["version"] == "3.5.0"
+    assert payload["version"] == "3.6.0"
     assert payload["security_headers"] is True
     assert payload["audit_events_count"] >= 3
