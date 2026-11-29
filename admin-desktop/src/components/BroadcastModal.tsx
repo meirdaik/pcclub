@@ -8,9 +8,13 @@ interface BroadcastModalProps {
 }
 
 export default function BroadcastModal({ pcs, onClose }: BroadcastModalProps) {
+  const [mode, setMode] = useState<'popup' | 'bonus'>('popup');
   const [target, setTarget] = useState<string>('ALL');
   const [title, setTitle] = useState<string>('🚨 CLUB ANNOUNCEMENT');
   const [message, setMessage] = useState<string>('');
+  const [bonusZone, setBonusZone] = useState<'ALL' | 'Standard' | 'VIP'>('ALL');
+  const [bonusMinutes, setBonusMinutes] = useState<number>(15);
+  const [bonusReason, setBonusReason] = useState<string>('Arena Bonus Time Compensation');
   const [isSending, setIsSending] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -46,22 +50,82 @@ export default function BroadcastModal({ pcs, onClose }: BroadcastModalProps) {
     }
   };
 
+  const handleSendBonus = async () => {
+    setIsSending(true);
+    setFeedback(`Granting +${bonusMinutes}m bonus time to ${bonusZone} sessions...`);
+    try {
+      const res = await api.bulkExtendZone(
+        bonusZone,
+        bonusMinutes,
+        bonusReason.trim() || 'Arena Bonus Compensation'
+      );
+      if (res.ok) {
+        setFeedback(res.detail || `Bonus time granted (${res.affected_count ?? 0} PC(s))!`);
+        setTimeout(() => onClose(), 1300);
+      } else {
+        setFeedback(res.detail || 'Failed to dispatch zone bonus time.');
+      }
+    } catch {
+      setFeedback('Error sending zone bonus extension.');
+    } finally {
+      setIsSending(false);
+    }
+  };
+
   return (
     <div style={styles.overlay} onClick={onClose}>
       <div style={styles.modal} onClick={(e) => e.stopPropagation()}>
         <div style={styles.header}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span style={{ fontSize: '24px' }}>📢</span>
+            <span style={{ fontSize: '24px' }}>{mode === 'popup' ? '📢' : '🎁'}</span>
             <div>
               <h2 style={{ margin: 0, fontSize: '18px', color: '#00f0ff' }} className="font-orbitron">
-                BROADCAST ON-SCREEN POPUP
+                {mode === 'popup' ? 'BROADCAST ON-SCREEN POPUP' : 'ZONE BONUS TIME GIFT'}
               </h2>
               <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-                Instant visual announcement across gaming stations
+                {mode === 'popup'
+                  ? 'Instant visual announcement across gaming stations'
+                  : 'Grant free compensation minutes across active sessions'}
               </span>
             </div>
           </div>
           <button onClick={onClose} style={styles.closeBtn}>✕</button>
+        </div>
+
+        {/* Mode Switcher Tabs */}
+        <div style={{ display: 'flex', gap: '8px', padding: '12px 24px 0 24px', borderBottom: '1px solid var(--border-subtle)', backgroundColor: '#090d1e' }}>
+          <button
+            type="button"
+            onClick={() => { setMode('popup'); setFeedback(null); }}
+            style={{
+              padding: '8px 14px',
+              background: 'none',
+              border: 'none',
+              borderBottom: `2px solid ${mode === 'popup' ? '#00f0ff' : 'transparent'}`,
+              color: mode === 'popup' ? '#00f0ff' : '#94a3b8',
+              fontSize: '11px',
+              fontWeight: 900,
+              cursor: 'pointer',
+            }}
+          >
+            📢 ON-SCREEN POPUP
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMode('bonus'); setFeedback(null); }}
+            style={{
+              padding: '8px 14px',
+              background: 'none',
+              border: 'none',
+              borderBottom: `2px solid ${mode === 'bonus' ? '#00ff88' : 'transparent'}`,
+              color: mode === 'bonus' ? '#00ff88' : '#94a3b8',
+              fontSize: '11px',
+              fontWeight: 900,
+              cursor: 'pointer',
+            }}
+          >
+            🎁 ZONE BONUS TIME
+          </button>
         </div>
 
         <div style={styles.body}>
@@ -70,6 +134,66 @@ export default function BroadcastModal({ pcs, onClose }: BroadcastModalProps) {
               {feedback}
             </div>
           )}
+
+          {mode === 'bonus' ? (
+            <div>
+              <div style={{ marginBottom: '16px' }}>
+                <label style={styles.label}>TARGET ARENA ZONE</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px', marginTop: '6px' }}>
+                  {(['ALL', 'Standard', 'VIP'] as const).map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      onClick={() => setBonusZone(z)}
+                      className={`cyber-button ${bonusZone === z ? '' : 'secondary'}`}
+                      style={{ padding: '10px', fontSize: '12px' }}
+                    >
+                      {z === 'ALL' ? '🌐 ALL ZONES' : z === 'VIP' ? '💎 VIP ONLY' : '🎮 STANDARD'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <label style={styles.label}>COMPENSATION MINUTES</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginTop: '6px' }}>
+                  {[10, 15, 30, 60].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setBonusMinutes(m)}
+                      className={`cyber-button ${bonusMinutes === m ? '' : 'secondary'}`}
+                      style={{ padding: '10px', fontSize: '13px', fontWeight: 900 }}
+                    >
+                      +{m}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '20px' }}>
+                <label style={styles.label}>POPUP REASON SHOWN TO PLAYERS</label>
+                <input
+                  type="text"
+                  className="cyber-input"
+                  value={bonusReason}
+                  onChange={(e) => setBonusReason(e.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box', marginTop: '6px' }}
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSendBonus}
+                disabled={isSending}
+                className="cyber-button"
+                style={{ width: '100%', padding: '14px', fontSize: '14px', fontWeight: 'bold' }}
+              >
+                🎁 GRANT +{bonusMinutes} MIN TO ACTIVE {bonusZone.toUpperCase()} PCS
+              </button>
+            </div>
+          ) : (
+            <>
 
           {/* Quick Presets */}
           <div style={{ marginBottom: '16px' }}>
@@ -142,6 +266,8 @@ export default function BroadcastModal({ pcs, onClose }: BroadcastModalProps) {
           >
             🚀 SEND POPUP TO {target === 'ALL' ? 'ALL STATIONS' : target.toUpperCase()}
           </button>
+            </>
+          )}
         </div>
       </div>
     </div>

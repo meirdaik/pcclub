@@ -512,8 +512,32 @@ async def run_e2e() -> None:
     assert raw_csv.startswith(b"\xef\xbb\xbf"), "Expected UTF-8 BOM for Excel CSV"
     print(" -> [PASS] Maintenance tickets & UTF-8 BOM CSV export verified.")
 
+    # 21. Arena v2.6: Itemized Active Session Receipt & Bulk Zone Bonus Time Compensation
+    print("\n[Step 21] Testing Session Receipt & Multi-PC Zone Bonus Compensation...")
+    http_post(
+        f"/api/pc/{TEST_PC_B}/unlock",
+        {"username": "player1", "remaining_seconds": 1800, "charge_balance": False},
+    )
+    receipt = http_get(f"/api/pc/{TEST_PC_B}/active-receipt")
+    assert isinstance(receipt, dict) and receipt.get("pc_id") == TEST_PC_B
+    bulk = http_post(
+        "/api/admin/pcs/bulk-extend",
+        {"zone": "VIP", "minutes": 10, "reason": "E2E Bonus Gift"},
+    )
+    assert isinstance(bulk, dict) and bulk.get("affected_count", 0) >= 1
+    http_post(f"/api/pc/{TEST_PC_B}/lock")
+    cnt = bulk.get("affected_count")
+    print(f" -> [PASS] Session receipt & bulk VIP extend ({cnt} PC) verified.")
+
+    # 22. Arena v2.6: Hardware High-Load / Thermal Alert Flag Verification
+    print("\n[Step 22] Testing High-Load Thermal Alert Telemetry Flag...")
+    pcs_snapshot = http_get("/api/admin/pcs")
+    assert isinstance(pcs_snapshot, list) and len(pcs_snapshot) > 0
+    assert "thermal_alert" in pcs_snapshot[0], "thermal_alert missing on /api/admin/pcs item"
+    print(" -> [PASS] Station thermal_alert schema verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 20 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 22 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

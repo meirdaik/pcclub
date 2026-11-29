@@ -1161,9 +1161,18 @@ async def list_admin_pcs(
                     "is_paused": is_paused,
                     "reservation": reservation_data,
                     "specs": p.specs,
-                    "cpu_usage": telemetry.get("cpu_usage", 18 if computed_status == "BUSY" else 4),
-                    "memory_usage": telemetry.get("memory_usage", 42 if computed_status == "BUSY" else 15),
-                    "gpu_usage": telemetry.get("gpu_usage", 65 if computed_status == "BUSY" else 0),
+                    "cpu_usage": (
+                        cpu_val := telemetry.get("cpu_usage", 18 if computed_status == "BUSY" else 4)
+                    ),
+                    "memory_usage": (
+                        mem_val := telemetry.get(
+                            "memory_usage", 42 if computed_status == "BUSY" else 15
+                        )
+                    ),
+                    "gpu_usage": (
+                        gpu_val := telemetry.get("gpu_usage", 65 if computed_status == "BUSY" else 0)
+                    ),
+                    "thermal_alert": bool(cpu_val >= 95 or mem_val >= 95 or gpu_val >= 98),
                     "processes": telemetry.get("processes", [active_game] if active_game else []),
                     "power_plan": telemetry.get(
                         "power_plan", "High Performance" if computed_status == "BUSY" else "Balanced"
@@ -1204,9 +1213,16 @@ async def list_admin_pcs(
                     "current_game": telemetry.get("active_game"),
                     "alert": telemetry.get("alert"),
                     "specs": {"cpu": "Intel Core i7-14700K", "gpu": "RTX 4080 Super", "ram": "32 GB DDR5"},
-                    "cpu_usage": telemetry.get("cpu_usage", 22 if status == "BUSY" else 5),
-                    "memory_usage": telemetry.get("memory_usage", 45 if status == "BUSY" else 16),
-                    "gpu_usage": telemetry.get("gpu_usage", 70 if status == "BUSY" else 0),
+                    "cpu_usage": (
+                        cpu_val := telemetry.get("cpu_usage", 22 if status == "BUSY" else 5)
+                    ),
+                    "memory_usage": (
+                        mem_val := telemetry.get("memory_usage", 45 if status == "BUSY" else 16)
+                    ),
+                    "gpu_usage": (
+                        gpu_val := telemetry.get("gpu_usage", 70 if status == "BUSY" else 0)
+                    ),
+                    "thermal_alert": bool(cpu_val >= 95 or mem_val >= 95 or gpu_val >= 98),
                     "processes": telemetry.get("processes", []),
                     "power_plan": telemetry.get("power_plan", "High Performance" if status == "BUSY" else "Balanced"),
                     "maintenance_mode": telemetry.get("maintenance_mode", False),

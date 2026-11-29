@@ -41,6 +41,7 @@ export interface ClubPc {
   cpu_usage?: number;
   memory_usage?: number;
   gpu_usage?: number;
+  thermal_alert?: boolean;
   processes?: Array<ProcessItem | string>;
   power_plan?: string;
   maintenance_mode?: boolean;

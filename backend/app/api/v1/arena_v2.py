@@ -33,6 +33,7 @@ from app.models.kiosk import (
     PromoCode,
     PromoRedemption,
     SessionStatus,
+    SnackOrder,
     Tournament,
     TournamentEntry,
     Transaction,
@@ -1258,7 +1259,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "2.5.0",
+        "version": "2.6.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -1575,3 +1576,199 @@ async def export_financial_ledger_csv(session: SessionDep) -> Response:
             "Content-Disposition": 'attachment; filename="arena-financial-ledger.csv"',
         },
     )
+
+
+# ------------------------------------------------------------------
+# 8. Arena v2.6: Itemized Session Receipt & Bulk Zone Bonus Time
+# ------------------------------------------------------------------
+
+
+@public_v2_router.get("/pc/{pc_id}/active-receipt")
+async def get_pc_active_receipt(
+    pc_id: str,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Return itemized active session receipt (tariff, bar orders, wallet & loyalty tier)."""
+    db_pc = await _resolve_pc(session, pc_id)
+    if not db_pc:
+        raise HTTPException(status_code=404, detail="PC station not found")
+
+    active_sess = await session.scalar(
+        select(GamingSession)
+        .where(
+            GamingSession.pc_id == db_pc.id,
+            GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED]),
+        )
+        .order_by(GamingSession.start_time.desc())
+    )
+
+    telemetry = manager.get_all_states().get(pc_id, {})
+    username = telemetry.get("current_user")
+    user_obj = None
+    if active_sess:
+        user_obj = await session.get(User, active_sess.user_id)
+        if user_obj:
+            username = user_obj.username
+    elif username:
+        user_obj = await session.scalar(select(User).where(User.username == username))
+
+    since_cutoff = (
+        active_sess.start_time
+        if active_sess and active_sess.start_time
+        else datetime.now(UTC) - timedelta(hours=4)
+    )
+    if since_cutoff.tzinfo is None:
+        since_cutoff = since_cutoff.replace(tzinfo=UTC)
+    order_cutoff = since_cutoff - timedelta(seconds=60)
+
+    orders = (
+        await session.scalars(
+            select(SnackOrder)
+            .where(
+                SnackOrder.pc_id.in_([pc_id, str(db_pc.id), db_pc.label]),
+                SnackOrder.created_at >= order_cutoff,
+            )
+            .order_by(SnackOrder.created_at.desc())
+            .limit(25)
+        )
+    ).all()
+
+    bar_items = [
+        {
+            "id": str(o.id),
+            "description": o.description,
+            "amount_kzt": int(o.amount_kzt),
+            "status": o.status,
+            "created_at": o.created_at.isoformat() if o.created_at else None,
+        }
+        for o in orders
+        if o.status != "CANCELLED"
+    ]
+    bar_total_kzt = sum(item["amount_kzt"] for item in bar_items)
+
+    session_cost_kzt = 0
+    if active_sess and active_sess.tariff:
+        session_cost_kzt = int(active_sess.tariff.price_kzt)
+    elif user_obj:
+        session_tx = await session.scalar(
+            select(func.coalesce(func.sum(func.abs(Transaction.amount_kzt)), 0)).where(
+                Transaction.user_id == user_obj.id,
+                Transaction.pc_id == db_pc.id,
+                Transaction.type == "SESSION",
+                Transaction.created_at >= since_cutoff,
+            )
+        )
+        session_cost_kzt = int(session_tx or 0)
+
+    loyalty_tier = "Guest"
+    cashback_pct = 0
+    balance_kzt = 0
+    if user_obj:
+        spend = await get_user_lifetime_spend(session, user_obj.id)
+        tier_info = compute_loyalty_tier(spend)
+        loyalty_tier = tier_info.tier
+        cashback_pct = tier_info.cashback_pct
+        balance_kzt = int(user_obj.balance_kzt or 0)
+
+    rem_seconds = int(
+        active_sess.remaining_seconds
+        if active_sess
+        else telemetry.get("remaining_seconds", 0)
+    )
+    sess_status = (
+        active_sess.status
+        if active_sess
+        else telemetry.get("status", db_pc.session_status or "FREE")
+    )
+
+    return {
+        "pc_id": pc_id,
+        "pc_label": db_pc.label,
+        "username": username or "guest",
+        "session_id": str(active_sess.id) if active_sess else None,
+        "started_at": active_sess.start_time.isoformat()
+        if active_sess and active_sess.start_time
+        else None,
+        "remaining_seconds": rem_seconds,
+        "status": sess_status,
+        "loyalty_tier": loyalty_tier,
+        "cashback_pct": cashback_pct,
+        "balance_kzt": balance_kzt,
+        "session_cost_kzt": session_cost_kzt,
+        "bar_orders": bar_items,
+        "bar_total_kzt": bar_total_kzt,
+        "total_spent_kzt": session_cost_kzt + bar_total_kzt,
+        "generated_at": datetime.now(UTC).isoformat(),
+    }
+
+
+class BulkExtendZoneRequest(BaseModel):
+    zone: str = Field(default="ALL")
+    minutes: int = Field(ge=1, le=180, default=15)
+    reason: str = Field(default="Arena Bonus Compensation", max_length=200)
+
+
+@admin_v2_router.post("/pcs/bulk-extend")
+async def bulk_extend_zone_sessions(
+    body: BulkExtendZoneRequest,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Grant complimentary bonus minutes across ALL, Standard, or VIP active sessions."""
+    zone_filter = body.zone.strip().upper()
+    if zone_filter not in ("ALL", "STANDARD", "VIP"):
+        raise HTTPException(status_code=400, detail="zone must be ALL, Standard, or VIP")
+
+    added_seconds = body.minutes * 60
+    rows = (
+        await session.execute(
+            select(GamingSession, Pc)
+            .join(Pc, GamingSession.pc_id == Pc.id)
+            .where(GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED]))
+        )
+    ).all()
+
+    affected_pcs: list[str] = []
+    for sess_row, pc_row in rows:
+        digits = "".join(ch for ch in (pc_row.label or "") if ch.isdigit())
+        is_vip = "vip" in (pc_row.label or "").lower() or (digits and int(digits) > 8)
+        pc_zone = "VIP" if is_vip else "STANDARD"
+        if zone_filter != "ALL" and pc_zone != zone_filter:
+            continue
+
+        sess_row.remaining_seconds = int(sess_row.remaining_seconds or 0) + added_seconds
+        canonical_key = f"pc-{int(digits):03d}" if digits else str(pc_row.id)
+        manager.update_telemetry(canonical_key, {"remaining_seconds": sess_row.remaining_seconds})
+        await manager.send_command(
+            canonical_key,
+            "EXTEND",
+            {"added_seconds": added_seconds, "remaining_seconds": sess_row.remaining_seconds},
+        )
+        await manager.send_command(
+            canonical_key,
+            "BROADCAST",
+            {
+                "title": f"+{body.minutes} MIN BONUS TIME",
+                "message": body.reason,
+            },
+        )
+        affected_pcs.append(pc_row.label)
+
+    await record_audit(
+        session,
+        "BULK_COMPENSATION_EXTEND",
+        f"ZONE:{zone_filter}",
+        f"+{body.minutes}m across {len(affected_pcs)} station(s): {body.reason}",
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "zone": zone_filter,
+        "added_seconds": added_seconds,
+        "affected_count": len(affected_pcs),
+        "affected_pcs": affected_pcs,
+        "detail": (
+            f"Granted +{body.minutes}m to {len(affected_pcs)} active {zone_filter} station(s)"
+        ),
+    }

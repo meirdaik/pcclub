@@ -816,6 +816,20 @@ class AdminApiClient {
     return { ok: res.ok, detail: data?.detail };
   }
 
+  async bulkExtendZone(
+    zone: 'ALL' | 'Standard' | 'VIP',
+    minutes: number,
+    reason: string
+  ): Promise<{ ok: boolean; affected_count?: number; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/pcs/bulk-extend`, {
+      method: 'POST',
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ zone, minutes, reason }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, affected_count: data?.affected_count, detail: data?.detail };
+  }
+
   async fetchTickets(status?: string): Promise<MaintenanceTicketItem[]> {
     try {
       const qs = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';

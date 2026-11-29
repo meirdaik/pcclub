@@ -275,6 +275,21 @@ export default function PcCard({
             🛠️ MAINT
           </span>
         )}
+
+        {(pc.thermal_alert || (pc.cpu_usage ?? 0) >= 95 || (pc.memory_usage ?? 0) >= 95) && (
+          <span
+            className="alert-pulse"
+            style={{
+              ...styles.secBadge,
+              backgroundColor: 'rgba(255, 46, 99, 0.25)',
+              borderColor: '#ff2e63',
+              color: '#ff4d88',
+            }}
+            title="High CPU/RAM/GPU load alert on station"
+          >
+            🔥 HIGH LOAD
+          </span>
+        )}
       </div>
 
       {/* Main Card Body — always shows underlying state even during an ALERT */}

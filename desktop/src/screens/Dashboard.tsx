@@ -6,6 +6,7 @@ import { socketService } from '../services/socket';
 import { getAppConfig } from '../services/config';
 import GameCard3D from '../components/GameCard3D';
 import KaspiTopUpModal from '../components/KaspiTopUpModal';
+import SessionReceiptModal from '../components/SessionReceiptModal';
 import TournamentsTab from '../components/TournamentsTab';
 import ParallaxBackground from '../components/ParallaxBackground';
 import { useLanguage, LangCode } from '../services/i18n';
@@ -363,6 +364,8 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
   const [muted, setMuted] = useState(cyberSfx.isMuted());
   const [ticketCategory, setTicketCategory] = useState<'Peripherals' | 'Audio' | 'Display' | 'Network' | 'Hardware'>('Peripherals');
   const [ticketPriority, setTicketPriority] = useState<'LOW' | 'MEDIUM' | 'HIGH'>('MEDIUM');
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [receiptExitConfirm, setReceiptExitConfirm] = useState(false);
 
   const [secondsLeft, setSecondsLeft] = useState<number>(session.remainingSeconds);
   const [activeTab, setActiveTab] = useState<TabType>('games');
@@ -798,15 +801,20 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
     setTimeout(() => setAdminFeedback(null), 5000);
   };
 
-  const handleEndSession = async () => {
-    if (confirm('End your PC session and lock this terminal?')) {
-      try {
-        await fetch(`${serverUrl}/api/pc/${pcId}/lock`, { method: 'POST' });
-      } catch (err) {
-        console.error('Lock error:', err);
-      }
-      onSessionEnd();
+  const handleConfirmLockExit = async () => {
+    try {
+      await fetch(`${serverUrl}/api/pc/${pcId}/lock`, { method: 'POST' });
+    } catch (err) {
+      console.error('Lock error:', err);
     }
+    setShowReceiptModal(false);
+    onSessionEnd();
+  };
+
+  const handleEndSession = () => {
+    cyberSfx.playClick();
+    setReceiptExitConfirm(true);
+    setShowReceiptModal(true);
   };
 
   const isLowTime = secondsLeft < 300;
@@ -1084,6 +1092,19 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
               {muted ? '🔇' : '🔊'}
             </button>
           </div>
+
+          <button
+            onClick={() => {
+              cyberSfx.playClick();
+              setReceiptExitConfirm(false);
+              setShowReceiptModal(true);
+            }}
+            className="cyber-button secondary"
+            style={styles.headerBtn}
+            title="View Itemized Session Receipt"
+          >
+            🧾
+          </button>
 
           <button
             onClick={() => {
@@ -2005,6 +2026,16 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
             }
           }}
           onRefreshLoyalty={loadLoyalty}
+        />
+      )}
+
+      {showReceiptModal && (
+        <SessionReceiptModal
+          serverUrl={serverUrl}
+          pcId={pcId}
+          exitConfirmMode={receiptExitConfirm}
+          onClose={() => setShowReceiptModal(false)}
+          onConfirmExit={handleConfirmLockExit}
         />
       )}
       </div>
