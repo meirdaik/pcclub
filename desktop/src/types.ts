@@ -100,6 +100,16 @@ export interface LoyaltyProfile {
   birth_date?: string | null;
 }
 
+export interface LeaderboardEntry {
+  rank: number;
+  username: string;
+  tier: string;
+  badge_color: string;
+  lifetime_spend_kzt: number;
+  total_sessions: number;
+  cashback_pct: number;
+}
+
 export interface TournamentMatch {
   id: string;
   team_a: string | null;

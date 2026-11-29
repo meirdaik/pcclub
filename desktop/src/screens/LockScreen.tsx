@@ -7,6 +7,9 @@ import { getAppConfig, initAppConfig } from '../services/config';
 import { socketService } from '../services/socket';
 import ConnectionSetupModal from '../components/ConnectionSetupModal';
 import ParallaxBackground from '../components/ParallaxBackground';
+import { useLanguage, LangCode } from '../services/i18n';
+import { useArenaTheme, THEME_SWATCHES } from '../services/theme';
+import { cyberSfx } from '../services/sfx';
 
 interface LockScreenProps {
   onUnlock?: (session: SessionInfo) => void;
@@ -33,6 +36,9 @@ const DEFAULT_TARIFFS: TariffPill[] = [
 ];
 
 export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOpenSetup }: LockScreenProps) {
+  const { lang, setLang, t } = useLanguage();
+  const { theme, setTheme } = useArenaTheme();
+  const [muted, setMuted] = useState(cyberSfx.isMuted());
   const [config, setConfig] = useState(getAppConfig());
   const pcLabel = config.pcLabel || 'PC #1';
   const pcId = config.pcId || 'pc-001';
@@ -202,6 +208,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
   }, []);
 
   const handleCallReception = async () => {
+    cyberSfx.playClick();
     try {
       await fetch(`${serverUrl}/api/pc/${pcId}/call-admin`, {
         method: 'POST',
@@ -212,6 +219,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
         }),
       });
       socketService.sendCallAdmin(`Lock Screen assistance requested at ${pcLabel}`);
+      cyberSfx.playSuccess();
       setReceptionToast(`🔔 Reception alerted! Cashier is heading to ${pcLabel}.`);
     } catch {
       setReceptionToast(`🔔 Alert dispatched for ${pcLabel}.`);
@@ -283,6 +291,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
                 : response.status === 403
                 ? 'Account is blocked or station is reserved.'
                 : 'Invalid username or password.');
+            cyberSfx.playError();
             setError(detail);
             setLoading(false);
             return;
@@ -305,6 +314,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
     }
 
     if (authSucceeded && authData) {
+      cyberSfx.playSuccess();
       if (onUnlock) {
         onUnlock({
           username: authData.username || trimmedUser,
@@ -314,6 +324,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
         });
       }
     } else {
+      cyberSfx.playError();
       setError('Cannot connect to club server. Check Server IP in Setup (Ctrl+Shift+S).');
     }
   };
@@ -349,7 +360,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
               }}
               title="Ring Cashier Desk for cash top-up or help"
             >
-              <BellRing size={13} style={{ marginRight: 6 }} /> CALL RECEPTION
+              <BellRing size={13} style={{ marginRight: 6 }} /> {t('callReception')}
             </button>
             {onOpenAdminPin && (
               <button
@@ -363,7 +374,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
                 }}
                 title="Technician Windows Unlock & Explorer Restore (Ctrl+Shift+A)"
               >
-                <Lock size={13} style={{ marginRight: 6 }} /> ADMIN UNLOCK
+                <Lock size={13} style={{ marginRight: 6 }} /> {t('adminUnlock')}
               </button>
             )}
             <button
@@ -372,7 +383,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
               style={styles.headerBtn}
               title="Configure Server LAN IP and Station ID (Ctrl+Shift+S)"
             >
-              <Monitor size={13} style={{ marginRight: 6 }} /> SETUP
+              <Monitor size={13} style={{ marginRight: 6 }} /> {t('setup')}
             </button>
             {onOpenAdmin && (
               <button
@@ -381,9 +392,78 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
                 style={styles.headerBtn}
                 title="Open Cashier & Club Administration Map"
               >
-                <KeyRound size={13} style={{ marginRight: 6 }} /> CASHIER MAP
+                <KeyRound size={13} style={{ marginRight: 6 }} /> {t('cashierMap')}
               </button>
             )}
+
+            {/* Compact Language, Theme & SFX Controls */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '4px 8px', borderRadius: '8px', backgroundColor: 'rgba(15, 23, 42, 0.72)', border: '1px solid rgba(255,255,255,0.1)' }}>
+              {(['en', 'ru', 'kz'] as LangCode[]).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => {
+                    cyberSfx.playClick();
+                    setLang(code);
+                  }}
+                  style={{
+                    padding: '2px 6px',
+                    fontSize: '10px',
+                    fontWeight: 900,
+                    borderRadius: '4px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    backgroundColor: lang === code ? 'var(--cyan-neon)' : 'transparent',
+                    color: lang === code ? '#070913' : '#94a3b8',
+                  }}
+                >
+                  {code.toUpperCase()}
+                </button>
+              ))}
+              <div style={{ width: '1px', height: '14px', backgroundColor: 'rgba(255,255,255,0.12)', margin: '0 2px' }} />
+              {THEME_SWATCHES.map((sw) => (
+                <button
+                  key={sw.id}
+                  type="button"
+                  title={sw.label}
+                  onClick={() => {
+                    cyberSfx.playClick();
+                    setTheme(sw.id);
+                  }}
+                  style={{
+                    width: '12px',
+                    height: '12px',
+                    borderRadius: '50%',
+                    border: theme === sw.id ? '2px solid #fff' : '1px solid rgba(255,255,255,0.3)',
+                    backgroundColor: sw.color,
+                    boxShadow: theme === sw.id ? `0 0 8px ${sw.color}` : 'none',
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                />
+              ))}
+              <button
+                type="button"
+                title={muted ? 'Unmute UI SFX' : 'Mute UI SFX'}
+                onClick={() => {
+                  const next = !muted;
+                  cyberSfx.setMuted(next);
+                  setMuted(next);
+                  if (!next) cyberSfx.playClick();
+                }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  padding: '0 2px',
+                  color: muted ? '#64748b' : '#cbd5e1',
+                }}
+              >
+                {muted ? '🔇' : '🔊'}
+              </button>
+            </div>
+
             <div style={styles.clockContainer}>
               <div style={styles.timeText}>{currentTime}</div>
               <div style={styles.dateText}>{currentDate}</div>
@@ -451,7 +531,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
             ) : (
               <div style={styles.kioskTitleBadge}>
                 <Shield size={12} color="#00f0ff" />
-                <span>TERMINAL LOCKED • READY TO PLAY</span>
+                <span>{t('terminalLocked')}</span>
               </div>
             )}
 
@@ -513,8 +593,8 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
             style={styles.glassCard}
           >
             <div style={styles.cardHeader}>
-              <h2 style={styles.cardTitle}>PLAYER AUTHENTICATION</h2>
-              <p style={styles.cardSubtitle}>Select a session package and enter your credentials</p>
+              <h2 style={styles.cardTitle}>{t('playerAuth')}</h2>
+              <p style={styles.cardSubtitle}>{t('selectPackage')}</p>
             </div>
 
             {/* Interactive Tariff Pills (Live from Backend) */}
@@ -566,7 +646,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
                   cursor: 'pointer',
                 }}
               >
-                💳 Pay from Club Wallet
+                {t('payWallet')}
               </button>
               <button
                 type="button"
@@ -583,7 +663,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
                   cursor: 'pointer',
                 }}
               >
-                🧾 Pay at Cashier / Post-Pay
+                {t('payCashier')}
               </button>
             </div>
 
@@ -638,7 +718,7 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
                 style={styles.submitBtn}
               >
                 <Zap size={16} style={{ marginRight: 8 }} />
-                {loading ? 'AUTHENTICATING STATION...' : `START SESSION (${selectedTariff.price})`}
+                {loading ? 'AUTHENTICATING STATION...' : `${t('startSession')} (${selectedTariff.price})`}
               </button>
             </form>
 

@@ -8,6 +8,9 @@ import GameCard3D from '../components/GameCard3D';
 import KaspiTopUpModal from '../components/KaspiTopUpModal';
 import TournamentsTab from '../components/TournamentsTab';
 import ParallaxBackground from '../components/ParallaxBackground';
+import { useLanguage, LangCode } from '../services/i18n';
+import { useArenaTheme, THEME_SWATCHES } from '../services/theme';
+import { cyberSfx } from '../services/sfx';
 
 interface DashboardProps {
   session: SessionInfo;
@@ -354,6 +357,12 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
   const pcLabel = config.pcLabel;
   const pcId = config.pcId;
   const serverUrl = config.serverUrl;
+
+  const { lang, setLang, t } = useLanguage();
+  const { theme, setTheme } = useArenaTheme();
+  const [muted, setMuted] = useState(cyberSfx.isMuted());
+  const [ticketCategory, setTicketCategory] = useState<'Peripherals' | 'Audio' | 'Display' | 'Network' | 'Hardware'>('Peripherals');
+  const [ticketPriority, setTicketPriority] = useState<'LOW' | 'MEDIUM' | 'HIGH'>('MEDIUM');
 
   const [secondsLeft, setSecondsLeft] = useState<number>(session.remainingSeconds);
   const [activeTab, setActiveTab] = useState<TabType>('games');
@@ -757,16 +766,31 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
   };
 
   const handleSendAdminCall = async () => {
+    cyberSfx.playClick();
+    const issueDesc = adminMessage.trim() || adminReason;
     try {
-      await fetch(`${serverUrl}/api/pc/${pcId}/call-admin`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          reason: adminReason,
-          message: adminMessage || undefined,
+      await Promise.allSettled([
+        fetch(`${serverUrl}/api/pc/${pcId}/call-admin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reason: `[${ticketCategory} • ${ticketPriority}] ${adminReason}`,
+            message: adminMessage || undefined,
+          }),
         }),
-      });
-      setAdminFeedback(`Administrator alerted for ${pcLabel}! Someone is on the way.`);
+        fetch(`${serverUrl}/api/pc/${pcId}/report-issue`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reported_by: session.username,
+            category: ticketCategory,
+            description: issueDesc,
+            priority: ticketPriority,
+          }),
+        }),
+      ]);
+      cyberSfx.playSuccess();
+      setAdminFeedback(`Ticket (${ticketCategory}/${ticketPriority}) & operator alert dispatched for ${pcLabel}!`);
     } catch {
       setAdminFeedback(`Administrator alerted for ${pcLabel}!`);
     }
@@ -873,7 +897,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <div style={styles.timerSubtitle}>ACTIVE SESSION TIME</div>
+            <div style={styles.timerSubtitle}>{t('activeTime')}</div>
             <div
               style={{
                 ...styles.timerDigits,
@@ -993,6 +1017,74 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
             </div>
           )}
 
+          {/* Compact Language, Theme & SFX Controls */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '4px 7px', borderRadius: '8px', backgroundColor: 'rgba(15, 23, 42, 0.72)', border: '1px solid rgba(255,255,255,0.1)' }}>
+            {(['en', 'ru', 'kz'] as LangCode[]).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => {
+                  cyberSfx.playClick();
+                  setLang(code);
+                }}
+                style={{
+                  padding: '2px 5px',
+                  fontSize: '10px',
+                  fontWeight: 900,
+                  borderRadius: '4px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  backgroundColor: lang === code ? 'var(--cyan-neon)' : 'transparent',
+                  color: lang === code ? '#070913' : '#94a3b8',
+                }}
+              >
+                {code.toUpperCase()}
+              </button>
+            ))}
+            <div style={{ width: '1px', height: '14px', backgroundColor: 'rgba(255,255,255,0.12)', margin: '0 2px' }} />
+            {THEME_SWATCHES.map((sw) => (
+              <button
+                key={sw.id}
+                type="button"
+                title={sw.label}
+                onClick={() => {
+                  cyberSfx.playClick();
+                  setTheme(sw.id);
+                }}
+                style={{
+                  width: '11px',
+                  height: '11px',
+                  borderRadius: '50%',
+                  border: theme === sw.id ? '2px solid #fff' : '1px solid rgba(255,255,255,0.3)',
+                  backgroundColor: sw.color,
+                  boxShadow: theme === sw.id ? `0 0 8px ${sw.color}` : 'none',
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              />
+            ))}
+            <button
+              type="button"
+              title={muted ? 'Unmute UI SFX' : 'Mute UI SFX'}
+              onClick={() => {
+                const next = !muted;
+                cyberSfx.setMuted(next);
+                setMuted(next);
+                if (!next) cyberSfx.playClick();
+              }}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                fontSize: '12px',
+                padding: '0 2px',
+                color: muted ? '#64748b' : '#cbd5e1',
+              }}
+            >
+              {muted ? '🔇' : '🔊'}
+            </button>
+          </div>
+
           <button
             onClick={() => {
               setIsMiniHud(true);
@@ -1010,7 +1102,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
             className="cyber-button danger"
             style={styles.headerBtn}
           >
-            LOCK & EXIT
+            {t('lockExit')}
           </button>
         </div>
       </header>
@@ -1091,46 +1183,64 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
       {/* SENET Navigation Bar */}
       <nav style={styles.navBar}>
         <button
-          onClick={() => setActiveTab('games')}
+          onClick={() => {
+            cyberSfx.playClick();
+            setActiveTab('games');
+          }}
           className={`cyber-button ${activeTab === 'games' ? '' : 'secondary'}`}
           style={styles.tabButton}
         >
-          🎮 GAMES & LAUNCHERS
+          {t('gamesTab')}
         </button>
         <button
-          onClick={() => setActiveTab('browser')}
+          onClick={() => {
+            cyberSfx.playClick();
+            setActiveTab('browser');
+          }}
           className={`cyber-button ${activeTab === 'browser' ? '' : 'secondary'}`}
           style={styles.tabButton}
         >
-          🌐 IN-APP BROWSER
+          {t('browserTab')}
         </button>
         <button
-          onClick={() => setActiveTab('bar')}
+          onClick={() => {
+            cyberSfx.playClick();
+            setActiveTab('bar');
+          }}
           className={`cyber-button ${activeTab === 'bar' ? '' : 'secondary'}`}
           style={styles.tabButton}
         >
-          🍔 FOOD & BAR {cart.length > 0 && `(${cart.length})`}
+          {t('barTab')} {cart.length > 0 && `(${cart.length})`}
         </button>
         <button
-          onClick={() => setActiveTab('tournaments')}
+          onClick={() => {
+            cyberSfx.playClick();
+            setActiveTab('tournaments');
+          }}
           className={`cyber-button ${activeTab === 'tournaments' ? '' : 'secondary'}`}
           style={styles.tabButton}
         >
-          🏆 TOURNAMENTS
+          {t('tournamentsTab')}
         </button>
         <button
-          onClick={() => setActiveTab('admin')}
+          onClick={() => {
+            cyberSfx.playClick();
+            setActiveTab('admin');
+          }}
           className={`cyber-button ${activeTab === 'admin' ? '' : 'secondary'}`}
           style={styles.tabButton}
         >
-          🔔 CALL ADMIN
+          {t('adminTab')}
         </button>
         <button
-          onClick={() => setActiveTab('system')}
+          onClick={() => {
+            cyberSfx.playClick();
+            setActiveTab('system');
+          }}
           className={`cyber-button ${activeTab === 'system' ? '' : 'secondary'}`}
           style={styles.tabButton}
         >
-          ⚙️ PC SPECS
+          {t('specsTab')}
         </button>
       </nav>
 
@@ -1643,11 +1753,66 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
             {/* Left: Quick Operator Dispatch */}
             <div className="glass-panel" style={{ padding: '24px', display: 'flex', flexDirection: 'column' }}>
               <h2 className="cyber-purple-text" style={{ fontSize: '20px', letterSpacing: '1px', margin: '0 0 8px 0' }}>
-                🚨 REQUEST OPERATOR ASSISTANCE
+                {t('reportHardware')}
               </h2>
-              <p style={{ color: '#94a3b8', fontSize: '13px', margin: '0 0 16px 0' }}>
-                Click a preset reason below to trigger an urgent cashier desk alert.
+              <p style={{ color: '#94a3b8', fontSize: '13px', margin: '0 0 12px 0' }}>
+                Select issue category & priority to dispatch a Maintenance Ticket + urgent cashier alert.
               </p>
+
+              {/* Hardware Ticket Category & Priority Selectors */}
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                {(['Peripherals', 'Audio', 'Display', 'Network', 'Hardware'] as const).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      cyberSfx.playClick();
+                      setTicketCategory(cat);
+                    }}
+                    style={{
+                      padding: '4px 10px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                      border: `1px solid ${ticketCategory === cat ? '#00f0ff' : 'rgba(255,255,255,0.12)'}`,
+                      backgroundColor: ticketCategory === cat ? 'rgba(0, 240, 255, 0.16)' : 'rgba(15, 23, 42, 0.6)',
+                      color: ticketCategory === cat ? '#00f0ff' : '#cbd5e1',
+                    }}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 700 }}>PRIORITY:</span>
+                {(['LOW', 'MEDIUM', 'HIGH'] as const).map((prio) => {
+                  const pColor = prio === 'HIGH' ? '#ff2e63' : prio === 'MEDIUM' ? '#fbbf24' : '#00ff88';
+                  const active = ticketPriority === prio;
+                  return (
+                    <button
+                      key={prio}
+                      type="button"
+                      onClick={() => {
+                        cyberSfx.playClick();
+                        setTicketPriority(prio);
+                      }}
+                      style={{
+                        padding: '3px 10px',
+                        fontSize: '10px',
+                        fontWeight: 900,
+                        borderRadius: '5px',
+                        cursor: 'pointer',
+                        border: `1px solid ${active ? pColor : 'rgba(255,255,255,0.12)'}`,
+                        backgroundColor: active ? `${pColor}24` : 'rgba(15, 23, 42, 0.5)',
+                        color: active ? pColor : '#94a3b8',
+                      }}
+                    >
+                      {prio}
+                    </button>
+                  );
+                })}
+              </div>
 
               {adminFeedback && (
                 <div style={{ background: 'rgba(0, 240, 255, 0.15)', border: '1px solid #00f0ff', color: '#00f0ff', padding: '10px', borderRadius: '8px', marginBottom: '16px', fontSize: '14px' }}>
@@ -1688,7 +1853,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
                   className="cyber-button secondary"
                   style={{ width: '100%', padding: '12px' }}
                 >
-                  DISPATCH OPERATOR NOW
+                  {t('submitTicket')}
                 </button>
               </div>
             </div>

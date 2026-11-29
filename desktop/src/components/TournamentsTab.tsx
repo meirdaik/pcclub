@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Trophy, Crown, Users, RefreshCw, Swords } from 'lucide-react';
-import { TournamentItem } from '../types';
+import { Trophy, Crown, Users, RefreshCw, Swords, Medal } from 'lucide-react';
+import { TournamentItem, LeaderboardEntry } from '../types';
+import { useLanguage } from '../services/i18n';
+import { cyberSfx } from '../services/sfx';
 
 interface TournamentsTabProps {
   serverUrl: string;
@@ -9,7 +11,10 @@ interface TournamentsTabProps {
 }
 
 export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }: TournamentsTabProps) {
+  const { t } = useLanguage();
+  const [viewMode, setViewMode] = useState<'cups' | 'hof'>('cups');
   const [tournaments, setTournaments] = useState<TournamentItem[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [teamName, setTeamName] = useState('');
@@ -19,11 +24,18 @@ export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }
   const loadTournaments = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${serverUrl}/api/tournaments`);
-      if (res.ok) {
-        const list: TournamentItem[] = await res.json();
+      const [cupRes, hofRes] = await Promise.all([
+        fetch(`${serverUrl}/api/tournaments`),
+        fetch(`${serverUrl}/api/leaderboard`),
+      ]);
+      if (cupRes.ok) {
+        const list: TournamentItem[] = await cupRes.json();
         setTournaments(list);
         setSelectedId((prev) => (prev && list.some((t) => t.id === prev) ? prev : list[0]?.id || null));
+      }
+      if (hofRes.ok) {
+        const hofData = await hofRes.json();
+        setLeaderboard(Array.isArray(hofData?.players) ? hofData.players : []);
       }
     } catch {
       // ignore offline error
@@ -72,23 +84,125 @@ export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }
   };
 
   return (
-    <div style={styles.container}>
-      {/* Left Cup Selector List */}
-      <div className="glass-panel" style={styles.leftCol}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Trophy size={18} color="#fbbf24" />
-            <span style={styles.colTitle}>CLUB CUPS ({tournaments.length})</span>
-          </div>
+    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', gap: '14px', overflow: 'hidden' }}>
+      {/* Top View Mode Switcher */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+        <div style={{ display: 'flex', gap: '10px' }}>
           <button
             type="button"
-            onClick={loadTournaments}
-            className="cyber-button secondary"
-            style={{ padding: '5px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+            onClick={() => {
+              cyberSfx.playClick();
+              setViewMode('cups');
+            }}
+            className={`cyber-button ${viewMode === 'cups' ? '' : 'secondary'}`}
+            style={{ padding: '8px 16px', fontSize: '12px' }}
           >
-            <RefreshCw size={12} /> Sync
+            {t('clubCups')} ({tournaments.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              cyberSfx.playClick();
+              setViewMode('hof');
+            }}
+            className={`cyber-button ${viewMode === 'hof' ? '' : 'secondary'}`}
+            style={{ padding: '8px 16px', fontSize: '12px' }}
+          >
+            {t('hallOfFame')} ({leaderboard.length})
           </button>
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            cyberSfx.playClick();
+            loadTournaments();
+          }}
+          className="cyber-button secondary"
+          style={{ padding: '6px 12px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+        >
+          <RefreshCw size={12} /> Sync
+        </button>
+      </div>
+
+      {viewMode === 'hof' ? (
+        <div className="glass-panel" style={{ flex: 1, padding: '22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <Medal size={22} color="#fbbf24" />
+              <span style={{ fontFamily: 'var(--font-cyber)', fontSize: '17px', fontWeight: 900, color: '#fff', letterSpacing: '1.5px' }}>
+                {t('hallOfFame')}
+              </span>
+            </div>
+            <span style={{ fontSize: '12px', color: '#94a3b8' }}>Top Arena Legends by Lifetime Spend</span>
+          </div>
+
+          {leaderboard.length === 0 ? (
+            <div style={styles.emptyMsg}>No arena player stats recorded yet.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {leaderboard.map((entry) => {
+                const isSelf = entry.username.toLowerCase() === username.toLowerCase();
+                const medal = entry.rank === 1 ? '🥇' : entry.rank === 2 ? '🥈' : entry.rank === 3 ? '🥉' : `#${entry.rank}`;
+                return (
+                  <div
+                    key={entry.username}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '64px 1.4fr 140px 110px 150px',
+                      alignItems: 'center',
+                      padding: '12px 16px',
+                      borderRadius: '10px',
+                      border: `1px solid ${isSelf ? '#00f0ff' : 'rgba(255,255,255,0.08)'}`,
+                      backgroundColor: isSelf ? 'rgba(0, 240, 255, 0.12)' : 'rgba(7, 9, 19, 0.58)',
+                    }}
+                  >
+                    <span style={{ fontFamily: 'var(--font-cyber)', fontWeight: 900, fontSize: entry.rank <= 3 ? '20px' : '14px', color: '#fbbf24' }}>
+                      {medal}
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontWeight: 800, color: '#fff', fontSize: '14px' }}>@{entry.username}</span>
+                      {isSelf && (
+                        <span style={{ fontSize: '10px', padding: '1px 6px', borderRadius: '4px', backgroundColor: 'rgba(0,240,255,0.2)', color: '#00f0ff', fontWeight: 800 }}>
+                          YOU
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      style={{
+                        justifySelf: 'start',
+                        fontSize: '11px',
+                        fontWeight: 900,
+                        padding: '3px 9px',
+                        borderRadius: '99px',
+                        backgroundColor: `${entry.badge_color || '#cd7f32'}24`,
+                        color: entry.badge_color || '#fdba74',
+                        border: `1px solid ${entry.badge_color || '#cd7f32'}66`,
+                      }}
+                    >
+                      {entry.tier} {entry.cashback_pct > 0 ? `+${entry.cashback_pct}%` : ''}
+                    </span>
+                    <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                      {entry.total_sessions} sessions
+                    </span>
+                    <span style={{ textAlign: 'right', fontFamily: 'var(--font-cyber)', fontWeight: 900, fontSize: '14px', color: '#00ff88' }}>
+                      {Number(entry.lifetime_spend_kzt).toLocaleString()} ₸
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div style={{ ...styles.container, flex: 1, minHeight: 0 }}>
+          {/* Left Cup Selector List */}
+          <div className="glass-panel" style={styles.leftCol}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Trophy size={18} color="#fbbf24" />
+                <span style={styles.colTitle}>{t('clubCups')} ({tournaments.length})</span>
+              </div>
+            </div>
 
         <div style={styles.cupList}>
           {loading && tournaments.length === 0 ? (
@@ -301,6 +415,8 @@ export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }
           </>
         )}
       </div>
+        </div>
+      )}
     </div>
   );
 }
