@@ -18,19 +18,22 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState(false);
   const [auditFilter, setAuditFilter] = useState('');
+  const [digest, setDigest] = useState<any | null>(null);
 
   const loadAll = async () => {
     setLoading(true);
-    const [a, s, c, logs] = await Promise.all([
+    const [a, s, c, logs, dig] = await Promise.all([
       api.fetchAnalytics(),
       api.fetchShifts(),
       api.fetchCurfewStatus(),
       api.fetchAuditLogs(),
+      api.fetchExecutiveDigest(),
     ]);
     setAnalytics(a);
     setShifts(s);
     setCurfew(c);
     setAuditLogs(logs);
+    setDigest(dig);
     setLoading(false);
   };
 
@@ -372,6 +375,29 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
                   </div>
                 </div>
               </div>
+
+              {digest && (
+                <div style={{ ...styles.panel, marginTop: '14px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                    <span style={styles.panelTitle}>👑 OWNER EXECUTIVE DIGEST (v2.9)</span>
+                    <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                      Hall Utilization: <strong style={{ color: '#00ff88' }}>{digest.utilization_pct}%</strong> • Open Tickets:{' '}
+                      <strong style={{ color: '#fbbf24' }}>{digest.maintenance_sla?.open ?? 0}</strong> / Resolved:{' '}
+                      <strong style={{ color: '#00ff88' }}>{digest.maintenance_sla?.resolved ?? 0}</strong>
+                    </span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
+                    {(['Bronze', 'Silver', 'Gold', 'Platinum'] as const).map((tier) => (
+                      <div key={tier} style={styles.miniRow}>
+                        <span style={{ fontSize: '12px', color: '#cbd5e1', fontWeight: 700 }}>{tier}</span>
+                        <span className="font-orbitron" style={{ fontSize: '14px', fontWeight: 900, color: '#00f0ff' }}>
+                          {digest.loyalty_tiers?.[tier] ?? 0}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           ) : tab === 'shifts' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>

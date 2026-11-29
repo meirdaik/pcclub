@@ -1261,7 +1261,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "2.8.0",
+        "version": "2.9.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2098,3 +2098,119 @@ async def get_arena_live_ticker(
         items.append({"tag": "PROMO", "text": f"Use code {pr.code} (+{pr.value} {unit})"})
 
     return {"version": "2.8.0", "items": items}
+
+
+# ------------------------------------------------------------------
+# 11. Arena v2.9: Executive Owner Digest & Station Health Diagnostics
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/reports/executive-digest")
+async def get_executive_owner_digest(
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Return executive summary: loyalty tier distribution, SLA tickets & active games."""
+    users = (
+        await session.scalars(select(User).where(User.role != "admin"))
+    ).all()
+    tier_counts = {"Bronze": 0, "Silver": 0, "Gold": 0, "Platinum": 0}
+    for u in users:
+        spend = await get_user_lifetime_spend(session, u.id)
+        tier_name = compute_loyalty_tier(spend).tier
+        tier_counts[tier_name] = tier_counts.get(tier_name, 0) + 1
+
+    tickets = (await session.scalars(select(MaintenanceTicket))).all()
+    open_cnt = sum(1 for t in tickets if t.status == "OPEN")
+    in_prog_cnt = sum(1 for t in tickets if t.status == "IN_PROGRESS")
+    resolved_cnt = sum(1 for t in tickets if t.status == "RESOLVED")
+
+    pcs = (await session.scalars(select(Pc))).all()
+    states = manager.get_all_states()
+    game_counts: dict[str, int] = {}
+    busy_cnt = 0
+    for pc in pcs:
+        digits = "".join(ch for ch in (pc.label or "") if ch.isdigit())
+        c_key = f"pc-{int(digits):03d}" if digits else str(pc.id)
+        tel = states.get(c_key) or {}
+        st = tel.get("status", pc.session_status or "FREE")
+        if st in ("BUSY", "PAUSED"):
+            busy_cnt += 1
+            game = tel.get("active_game") or pc.current_game or "SENET Launcher"
+            game_counts[game] = game_counts.get(game, 0) + 1
+
+    top_games = [
+        {"game": g, "players": cnt}
+        for g, cnt in sorted(game_counts.items(), key=lambda x: x[1], reverse=True)[:5]
+    ]
+
+    active_shift = await session.scalar(
+        select(CashierShift).where(CashierShift.is_active == True).limit(1)  # noqa: E712
+    )
+    return {
+        "version": "2.9.0",
+        "members_total": len(users),
+        "loyalty_tiers": tier_counts,
+        "maintenance_sla": {
+            "open": open_cnt,
+            "in_progress": in_prog_cnt,
+            "resolved": resolved_cnt,
+        },
+        "utilization_pct": round((busy_cnt / len(pcs)) * 100) if pcs else 0,
+        "top_games": top_games,
+        "active_shift_revenue_kzt": int(active_shift.total_revenue_kzt) if active_shift else 0,
+        "generated_at": datetime.now(UTC).isoformat(),
+    }
+
+
+@public_v2_router.post("/pc/{pc_id}/diagnostics")
+async def run_pc_health_diagnostics(
+    pc_id: str,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Evaluate station online state, anti-cheat BIOS posture & load health grade."""
+    db_pc = await _resolve_pc(session, pc_id)
+    if not db_pc:
+        raise HTTPException(status_code=404, detail="PC station not found")
+
+    tel = manager.get_all_states().get(pc_id, {})
+    is_online = manager.is_online(pc_id) or manager.is_online(db_pc.label)
+    cpu = int(tel.get("cpu_usage", 12))
+    ram = int(tel.get("memory_usage", 30))
+    gpu = int(tel.get("gpu_usage", 15))
+    thermal = bool(cpu >= 95 or ram >= 95 or gpu >= 98)
+    sec = tel.get("security") or {
+        "secureBoot": "ENABLED",
+        "tpmPresent": True,
+        "antiCheatReady": True,
+    }
+    ac_ready = bool(sec.get("antiCheatReady", True))
+
+    if not is_online or thermal:
+        grade = "CRITICAL"
+    elif not ac_ready or cpu >= 85 or ram >= 88:
+        grade = "WARNING"
+    else:
+        grade = "OPTIMAL"
+
+    await record_audit(
+        session,
+        "STATION_DIAGNOSTICS",
+        db_pc.label,
+        f"Health={grade} (CPU={cpu}%, RAM={ram}%, AC={'OK' if ac_ready else 'WARN'})",
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "pc_id": pc_id,
+        "pc_label": db_pc.label,
+        "online": is_online,
+        "anti_cheat_ready": ac_ready,
+        "cpu_usage": cpu,
+        "memory_usage": ram,
+        "gpu_usage": gpu,
+        "thermal_alert": thermal,
+        "health_grade": grade,
+        "checked_at": datetime.now(UTC).isoformat(),
+    }

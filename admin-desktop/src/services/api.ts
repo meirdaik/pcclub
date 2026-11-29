@@ -843,6 +843,17 @@ class AdminApiClient {
     return { ok: res.ok, notes: data?.notes, detail: data?.detail };
   }
 
+  async fetchExecutiveDigest(): Promise<any | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/reports/executive-digest`, {
+        headers: this.authHeaders(),
+      });
+      return res.ok ? res.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
   async fetchTickets(status?: string): Promise<MaintenanceTicketItem[]> {
     try {
       const qs = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';

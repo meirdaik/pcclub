@@ -367,6 +367,27 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [receiptExitConfirm, setReceiptExitConfirm] = useState(false);
   const [tickerItems, setTickerItems] = useState<Array<{ tag: string; text: string }>>([]);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('pcclub_fav_games') || '["cs2","dota2"]');
+      return Array.isArray(saved) ? saved : ['cs2', 'dota2'];
+    } catch {
+      return ['cs2', 'dota2'];
+    }
+  });
+
+  const toggleFavoriteGame = (gameId: string) => {
+    cyberSfx.playClick();
+    setFavoriteIds((prev) => {
+      const next = prev.includes(gameId)
+        ? prev.filter((id) => id !== gameId)
+        : [...prev, gameId];
+      try {
+        localStorage.setItem('pcclub_fav_games', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
 
   const [secondsLeft, setSecondsLeft] = useState<number>(session.remainingSeconds);
   const [activeTab, setActiveTab] = useState<TabType>('games');
@@ -1413,6 +1434,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
             <div style={styles.categoryFilterBar}>
               {[
                 { id: 'all', label: 'ALL TITLES' },
+                { id: 'favorites', label: `★ FAVORITES (${favoriteIds.length})` },
                 { id: 'esports', label: '🔥 ESPORTS' },
                 { id: 'shooter', label: '🎯 SHOOTERS' },
                 { id: 'moba', label: '🛡️ MOBA' },
@@ -1438,6 +1460,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
             <div style={styles.gameGrid3D}>
               {SENET_GAMES.filter((g) => {
                 if (gameCategoryFilter === 'all') return true;
+                if (gameCategoryFilter === 'favorites') return favoriteIds.includes(g.id);
                 if (gameCategoryFilter === 'esports') return g.popular;
                 if (gameCategoryFilter === 'shooter') return g.category.toLowerCase().includes('shooter');
                 if (gameCategoryFilter === 'moba') return g.category.toLowerCase().includes('moba');
@@ -1448,6 +1471,8 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
                   key={game.id}
                   game={game}
                   isRunning={runningGameId === game.id}
+                  isFavorite={favoriteIds.includes(game.id)}
+                  onToggleFavorite={toggleFavoriteGame}
                   onLaunch={handleLaunchGame}
                   onKill={async () => {
                     const exeName = game.exePath.split('\\').pop();

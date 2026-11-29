@@ -4,6 +4,8 @@ import { GameItem } from '../types';
 interface GameCard3DProps {
   game: GameItem;
   isRunning?: boolean;
+  isFavorite?: boolean;
+  onToggleFavorite?: (gameId: string) => void;
   onLaunch: (game: GameItem) => void;
   onKill?: (game: GameItem) => void;
   onHover?: (game: GameItem | null) => void;
@@ -12,6 +14,8 @@ interface GameCard3DProps {
 export default function GameCard3D({
   game,
   isRunning = false,
+  isFavorite = false,
+  onToggleFavorite,
   onLaunch,
   onKill,
   onHover,
@@ -116,11 +120,34 @@ export default function GameCard3D({
       {/* Top Meta Badges */}
       <div style={styles.topBadges}>
         <span style={styles.categoryBadge}>{game.category.toUpperCase()}</span>
-        {isRunning && (
-          <span style={styles.runningBadge}>
-            <span style={styles.pulseDot} /> ACTIVE
-          </span>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          {onToggleFavorite && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFavorite(game.id);
+              }}
+              title={isFavorite ? 'Remove from Favorites' : 'Pin to Favorites'}
+              style={{
+                background: isFavorite ? 'rgba(251, 191, 36, 0.22)' : 'rgba(15, 23, 42, 0.7)',
+                border: `1px solid ${isFavorite ? '#fbbf24' : 'rgba(255,255,255,0.2)'}`,
+                color: isFavorite ? '#fbbf24' : '#94a3b8',
+                borderRadius: '6px',
+                padding: '2px 6px',
+                fontSize: '11px',
+                cursor: 'pointer',
+              }}
+            >
+              {isFavorite ? '★' : '☆'}
+            </button>
+          )}
+          {isRunning && (
+            <span style={styles.runningBadge}>
+              <span style={styles.pulseDot} /> ACTIVE
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Main Info */}

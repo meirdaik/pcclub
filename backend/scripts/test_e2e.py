@@ -579,8 +579,20 @@ async def run_e2e() -> None:
     assert any(it.get("tag") == "ARENA" for it in ticker.get("items", []))
     print(f" -> [PASS] Arena Live Ticker ({len(ticker.get('items', []))} items) verified.")
 
+    # 26. Arena v2.9: Executive Owner Digest & Station Health Diagnostics
+    print("\n[Step 26] Testing Executive Owner Digest & Station Health Diagnostics...")
+    digest = http_get("/api/admin/reports/executive-digest")
+    assert isinstance(digest, dict) and digest.get("version") == "2.9.0"
+    diag = http_post(f"/api/pc/{TEST_PC_A}/diagnostics")
+    assert isinstance(diag, dict) and diag.get("health_grade") in (
+        "OPTIMAL",
+        "WARNING",
+        "CRITICAL",
+    )
+    print(f" -> [PASS] Executive Digest & Diagnostics (grade={diag.get('health_grade')}) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 25 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 26 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 
