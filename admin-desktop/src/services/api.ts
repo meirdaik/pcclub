@@ -854,6 +854,18 @@ class AdminApiClient {
     }
   }
 
+  async runDiagnostics(pcId: string): Promise<any | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/pc/${encodeURIComponent(pcId)}/diagnostics`, {
+        method: 'POST',
+        headers: this.authHeaders(),
+      });
+      return res.ok ? res.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
   async fetchTickets(status?: string): Promise<MaintenanceTicketItem[]> {
     try {
       const qs = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';

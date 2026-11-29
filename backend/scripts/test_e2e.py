@@ -591,8 +591,15 @@ async def run_e2e() -> None:
     )
     print(f" -> [PASS] Executive Digest & Diagnostics (grade={diag.get('health_grade')}) verified.")
 
+    # 27. Arena v3.0: Cluster Infrastructure Health Matrix
+    print("\n[Step 27] Testing System Health Matrix v3.0...")
+    hm = http_get("/api/system/health-matrix")
+    assert isinstance(hm, dict) and hm.get("version") == "3.0.0" and hm.get("db_connected")
+    on_cnt, tot_cnt = hm.get("online_pcs"), hm.get("total_pcs")
+    print(f" -> [PASS] Health Matrix ({on_cnt}/{tot_cnt} online) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 26 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 27 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

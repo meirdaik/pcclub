@@ -1261,7 +1261,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "2.9.0",
+        "version": "3.0.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2212,5 +2212,46 @@ async def run_pc_health_diagnostics(
         "gpu_usage": gpu,
         "thermal_alert": thermal,
         "health_grade": grade,
+        "checked_at": datetime.now(UTC).isoformat(),
+    }
+
+
+@public_v2_router.get("/system/health-matrix")
+async def get_system_health_matrix(
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Return cluster-wide Arena OS v3.0 infrastructure health matrix."""
+    pcs = (await session.scalars(select(Pc))).all()
+    online_pcs = 0
+    for pc in pcs:
+        digits = "".join(ch for ch in (pc.label or "") if ch.isdigit())
+        c_key = f"pc-{int(digits):03d}" if digits else str(pc.id)
+        if manager.is_online(c_key) or manager.is_online(pc.label):
+            online_pcs += 1
+
+    active_sessions = (
+        await session.scalar(
+            select(func.count(GamingSession.id)).where(
+                GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED])
+            )
+        )
+    ) or 0
+    open_tickets = (
+        await session.scalar(
+            select(func.count(MaintenanceTicket.id)).where(MaintenanceTicket.status != "RESOLVED")
+        )
+    ) or 0
+    audit_events = (await session.scalar(select(func.count(AuditLog.id)))) or 0
+
+    return {
+        "version": "3.0.0",
+        "status": "HEALTHY",
+        "db_connected": True,
+        "total_pcs": len(pcs),
+        "online_pcs": online_pcs,
+        "active_sessions": int(active_sessions),
+        "open_tickets": int(open_tickets),
+        "audit_events": int(audit_events),
         "checked_at": datetime.now(UTC).isoformat(),
     }

@@ -71,6 +71,8 @@ export default function PcControlModal({
 
   // Remote Launch custom path
   const [customAppPath, setCustomAppPath] = useState('');
+  const [diagResult, setDiagResult] = useState<any | null>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
 
   const isPaused = pc.status === 'PAUSED' || Boolean(pc.is_paused);
   const isBusy = pc.status === 'BUSY' || isPaused || (pc.status === 'ALERT' && (pc.remaining_seconds || 0) > 0);
@@ -829,6 +831,45 @@ export default function PcControlModal({
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Live Health Diagnostics Runner */}
+            <div style={styles.subCard}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: diagResult ? '10px' : '0' }}>
+                <div style={styles.sectionHeader}>🩺 STATION DIAGNOSTICS & HEALTH GRADE</div>
+                <button
+                  type="button"
+                  disabled={diagBusy}
+                  onClick={async () => {
+                    setDiagBusy(true);
+                    const res = await api.runDiagnostics(pc.pc_id);
+                    setDiagBusy(false);
+                    if (res) {
+                      setDiagResult(res);
+                      onNotify?.('info', `${pc.label} Health Grade: ${res.health_grade}`);
+                    }
+                  }}
+                  className="cyber-button secondary"
+                  style={{ padding: '6px 12px', fontSize: '11px', borderColor: '#00f0ff', color: '#00f0ff' }}
+                >
+                  {diagBusy ? 'CHECKING...' : '🩺 RUN DIAGNOSTICS CHECK'}
+                </button>
+              </div>
+              {diagResult && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', borderRadius: '8px', backgroundColor: 'rgba(7, 9, 19, 0.72)', border: `1px solid ${diagResult.health_grade === 'OPTIMAL' ? '#00ff88' : diagResult.health_grade === 'WARNING' ? '#fbbf24' : '#ff2e63'}` }}>
+                  <div>
+                    <strong className="font-orbitron" style={{ fontSize: '13px', color: diagResult.health_grade === 'OPTIMAL' ? '#00ff88' : diagResult.health_grade === 'WARNING' ? '#fbbf24' : '#ff2e63' }}>
+                      GRADE: {diagResult.health_grade}
+                    </strong>
+                    <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
+                      Online: {diagResult.online ? 'YES' : 'NO'} • Anti-Cheat: {diagResult.anti_cheat_ready ? 'OK' : 'CHECK'} • CPU {diagResult.cpu_usage}% / RAM {diagResult.memory_usage}%
+                    </div>
+                  </div>
+                  <span style={{ fontSize: '10px', color: '#64748b' }}>
+                    {new Date(diagResult.checked_at).toLocaleTimeString()}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Maintenance & Remote Power */}
