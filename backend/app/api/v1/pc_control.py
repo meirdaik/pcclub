@@ -1346,6 +1346,7 @@ async def get_current_shift(
         "total_orders": shift.total_orders,
         "order_revenue_kzt": shift.order_revenue_kzt,
         "total_revenue_kzt": shift.total_revenue_kzt,
+        "notes": shift.notes,
         "is_active": shift.is_active,
     }
 

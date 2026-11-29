@@ -37,6 +37,9 @@ export default function ShiftModal({ onClose, onShiftUpdated }: ShiftModalProps)
     const res = await api.saveShiftNotes(notes.trim(), config.cashierName || 'Admin Cashier');
     if (res.ok) {
       setNotes('');
+      if (res.notes) {
+        setShiftData((prev: any) => (prev ? { ...prev, notes: res.notes } : prev));
+      }
       setNoteFeedback('Handover note saved cleanly!');
       await loadShift();
       onShiftUpdated();
