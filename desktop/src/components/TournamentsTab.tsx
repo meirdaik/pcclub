@@ -4,17 +4,34 @@ import { TournamentItem, LeaderboardEntry } from '../types';
 import { useLanguage } from '../services/i18n';
 import { cyberSfx } from '../services/sfx';
 
+interface SquadPostItem {
+  id: string;
+  creator_username: string;
+  pc_label: string;
+  game: string;
+  slots_needed: number;
+  rank_note: string;
+  members: string[];
+  status: 'OPEN' | 'FULL' | 'CLOSED' | string;
+}
+
 interface TournamentsTabProps {
   serverUrl: string;
   username: string;
+  pcLabel?: string;
   onBalanceUpdated: (newBalance: number, notice?: string) => void;
 }
 
-export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }: TournamentsTabProps) {
+export default function TournamentsTab({ serverUrl, username, pcLabel = 'PC Station', onBalanceUpdated }: TournamentsTabProps) {
   const { t } = useLanguage();
-  const [viewMode, setViewMode] = useState<'cups' | 'hof'>('cups');
+  const [viewMode, setViewMode] = useState<'cups' | 'hof' | 'lfg'>('cups');
   const [tournaments, setTournaments] = useState<TournamentItem[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [lfgPosts, setLfgPosts] = useState<SquadPostItem[]>([]);
+  const [lfgGame, setLfgGame] = useState('Counter-Strike 2');
+  const [lfgSlots, setLfgSlots] = useState(5);
+  const [lfgNote, setLfgNote] = useState('Chill Premier / Faceit Queue');
+  const [lfgBusy, setLfgBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [teamName, setTeamName] = useState('');
@@ -24,9 +41,10 @@ export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }
   const loadTournaments = useCallback(async () => {
     setLoading(true);
     try {
-      const [cupRes, hofRes] = await Promise.all([
+      const [cupRes, hofRes, lfgRes] = await Promise.all([
         fetch(`${serverUrl}/api/tournaments`),
         fetch(`${serverUrl}/api/leaderboard`),
+        fetch(`${serverUrl}/api/lfg`),
       ]);
       if (cupRes.ok) {
         const list: TournamentItem[] = await cupRes.json();
@@ -36,6 +54,10 @@ export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }
       if (hofRes.ok) {
         const hofData = await hofRes.json();
         setLeaderboard(Array.isArray(hofData?.players) ? hofData.players : []);
+      }
+      if (lfgRes.ok) {
+        const posts = await lfgRes.json();
+        setLfgPosts(Array.isArray(posts) ? posts : []);
       }
     } catch {
       // ignore offline error
@@ -83,11 +105,61 @@ export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }
     }
   };
 
+  const handleCreateLfg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLfgBusy(true);
+    cyberSfx.playClick();
+    try {
+      const res = await fetch(`${serverUrl}/api/lfg`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          creator_username: username,
+          pc_label: pcLabel,
+          game: lfgGame,
+          slots_needed: lfgSlots,
+          rank_note: lfgNote.trim() || 'Open Queue',
+        }),
+      });
+      if (res.ok) {
+        cyberSfx.playSuccess();
+        await loadTournaments();
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLfgBusy(false);
+    }
+  };
+
+  const handleJoinLfg = async (postId: string) => {
+    cyberSfx.playClick();
+    try {
+      const res = await fetch(`${serverUrl}/api/lfg/${encodeURIComponent(postId)}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username }),
+      });
+      if (res.ok) {
+        cyberSfx.playSuccess();
+        await loadTournaments();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCloseLfg = async (postId: string) => {
+    cyberSfx.playClick();
+    await fetch(`${serverUrl}/api/lfg/${encodeURIComponent(postId)}`, { method: 'DELETE' }).catch(() => {});
+    await loadTournaments();
+  };
+
   return (
     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', gap: '14px', overflow: 'hidden' }}>
       {/* Top View Mode Switcher */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
-        <div style={{ display: 'flex', gap: '10px' }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={() => {
@@ -110,6 +182,17 @@ export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }
           >
             {t('hallOfFame')} ({leaderboard.length})
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              cyberSfx.playClick();
+              setViewMode('lfg');
+            }}
+            className={`cyber-button ${viewMode === 'lfg' ? '' : 'secondary'}`}
+            style={{ padding: '8px 16px', fontSize: '12px' }}
+          >
+            🎮 SQUAD LFG ({lfgPosts.length})
+          </button>
         </div>
         <button
           type="button"
@@ -124,7 +207,105 @@ export default function TournamentsTab({ serverUrl, username, onBalanceUpdated }
         </button>
       </div>
 
-      {viewMode === 'hof' ? (
+      {viewMode === 'lfg' ? (
+        <div className="glass-panel" style={{ flex: 1, padding: '20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <div>
+              <h2 style={{ margin: 0, fontFamily: 'var(--font-cyber)', fontSize: '16px', color: '#fff' }}>
+                🎮 ARENA LAN SQUAD FINDER (LFG)
+              </h2>
+              <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                Find teammates inside the club for CS2, Dota 2, Valorant or Apex queues
+              </span>
+            </div>
+          </div>
+
+          <form onSubmit={handleCreateLfg} style={{ display: 'grid', gridTemplateColumns: '170px 95px 1fr 160px', gap: '8px', alignItems: 'center' }}>
+            <select
+              value={lfgGame}
+              onChange={(e) => setLfgGame(e.target.value)}
+              className="cyber-input"
+              style={{ padding: '8px', fontSize: '12px' }}
+            >
+              <option value="Counter-Strike 2">Counter-Strike 2</option>
+              <option value="Dota 2">Dota 2</option>
+              <option value="Valorant">Valorant</option>
+              <option value="Apex Legends">Apex Legends</option>
+              <option value="PUBG">PUBG</option>
+            </select>
+            <select
+              value={lfgSlots}
+              onChange={(e) => setLfgSlots(Number(e.target.value))}
+              className="cyber-input"
+              style={{ padding: '8px', fontSize: '12px' }}
+            >
+              {[2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>{n} Players</option>
+              ))}
+            </select>
+            <input
+              type="text"
+              className="cyber-input"
+              placeholder="Rank / mode note (e.g. Need 2 rifles • 15k Premier)"
+              value={lfgNote}
+              onChange={(e) => setLfgNote(e.target.value)}
+              style={{ padding: '8px 12px', fontSize: '12px' }}
+            />
+            <button type="submit" disabled={lfgBusy} className="cyber-button" style={{ padding: '8px 12px', fontSize: '11px' }}>
+              + POST SQUAD
+            </button>
+          </form>
+
+          {lfgPosts.length === 0 ? (
+            <div style={styles.emptyMsg}>No open LAN squads right now — create one above to recruit teammates!</div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '12px' }}>
+              {lfgPosts.map((post) => {
+                const alreadyIn = post.members.some((m) => m.toLowerCase() === username.toLowerCase());
+                const isCreator = post.creator_username.toLowerCase() === username.toLowerCase();
+                return (
+                  <div key={post.id} style={{ padding: '14px', borderRadius: '10px', backgroundColor: 'rgba(7,9,19,0.65)', border: `1px solid ${post.status === 'FULL' ? '#00ff88' : 'rgba(0,240,255,0.22)'}`, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong style={{ color: '#fff', fontSize: '14px' }}>{post.game}</strong>
+                      <span style={{ fontSize: '10px', fontWeight: 900, padding: '2px 7px', borderRadius: '4px', backgroundColor: post.status === 'FULL' ? 'rgba(0,255,136,0.18)' : 'rgba(0,240,255,0.18)', color: post.status === 'FULL' ? '#00ff88' : '#00f0ff' }}>
+                        {post.members.length}/{post.slots_needed} {post.status}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#cbd5e1' }}>
+                      Captain: <b>@{post.creator_username}</b> ({post.pc_label})
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>{post.rank_note}</div>
+                    <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                      {post.members.map((m) => (
+                        <span key={m} style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '4px', backgroundColor: 'rgba(168,85,247,0.2)', color: '#e9d5ff' }}>
+                          @{m}
+                        </span>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', marginTop: 'auto', paddingTop: '4px' }}>
+                      {!alreadyIn && post.status === 'OPEN' && (
+                        <button type="button" onClick={() => handleJoinLfg(post.id)} className="cyber-button" style={{ flex: 1, padding: '6px 10px', fontSize: '11px' }}>
+                          JOIN SQUAD
+                        </button>
+                      )}
+                      {alreadyIn && (
+                        <span style={{ flex: 1, fontSize: '11px', color: '#00ff88', fontWeight: 700, alignSelf: 'center' }}>
+                          ✓ In Squad
+                        </span>
+                      )}
+                      {isCreator && (
+                        <button type="button" onClick={() => handleCloseLfg(post.id)} className="cyber-button secondary" style={{ padding: '6px 10px', fontSize: '11px' }}>
+                          CLOSE
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : viewMode === 'hof' ? (
         <div className="glass-panel" style={{ flex: 1, padding: '22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>

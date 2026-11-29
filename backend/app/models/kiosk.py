@@ -244,3 +244,19 @@ class MaintenanceTicket(Base):
     resolution_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = created_at_column()
     resolved_at: Mapped[datetime | None] = mapped_column(tz_datetime, nullable=True)
+
+
+class SquadPost(Base):
+    """Player LAN Squad Finder (LFG) post for teammates in the club."""
+
+    __tablename__ = "squad_posts"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    creator_username: Mapped[str] = mapped_column(String(80), nullable=False)
+    pc_label: Mapped[str] = mapped_column(String(60), nullable=False, default="PC #1")
+    game: Mapped[str] = mapped_column(String(60), nullable=False, default="Counter-Strike 2")
+    slots_needed: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    rank_note: Mapped[str] = mapped_column(String(120), nullable=False, default="Chill Premier")
+    members_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN", index=True)
+    created_at: Mapped[datetime] = created_at_column()

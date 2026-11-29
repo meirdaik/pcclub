@@ -12,6 +12,7 @@ export default function ShiftModal({ onClose, onShiftUpdated }: ShiftModalProps)
   const [shiftData, setShiftData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [notes, setNotes] = useState('');
+  const [noteFeedback, setNoteFeedback] = useState<string | null>(null);
   const [zReport, setZReport] = useState<any | null>(null);
   const [isClosing, setIsClosing] = useState(false);
 
@@ -30,6 +31,18 @@ export default function ShiftModal({ onClose, onShiftUpdated }: ShiftModalProps)
   useEffect(() => {
     loadShift();
   }, []);
+
+  const handleSaveNote = async () => {
+    if (!notes.trim()) return;
+    const res = await api.saveShiftNotes(notes.trim(), config.cashierName || 'Admin Cashier');
+    if (res.ok) {
+      setNotes('');
+      setNoteFeedback('Handover note saved cleanly!');
+      await loadShift();
+      onShiftUpdated();
+      setTimeout(() => setNoteFeedback(null), 3500);
+    }
+  };
 
   const handleCloseShift = async () => {
     if (!confirm('Are you sure you want to CLOSE the current cashier shift and print the Z-Report?')) return;
@@ -193,16 +206,37 @@ export default function ShiftModal({ onClose, onShiftUpdated }: ShiftModalProps)
                 {/* Closure Form */}
                 <div style={{ marginTop: '20px' }}>
                   <label style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 'bold', display: 'block', marginBottom: '6px' }}>
-                    SHIFT HANDOVER NOTES (OPTIONAL)
+                    SHIFT HANDOVER NOTES (LIVE & Z-REPORT)
                   </label>
-                  <input
-                    type="text"
-                    className="cyber-input"
-                    placeholder="e.g. Cash in register: 45,000₸, Headset PC-04 returned"
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    style={{ width: '100%', marginBottom: '16px', boxSizing: 'border-box' }}
-                  />
+                  {shiftData?.notes && (
+                    <div style={{ fontSize: '11px', color: '#cbd5e1', backgroundColor: 'rgba(0,240,255,0.08)', border: '1px solid rgba(0,240,255,0.22)', borderRadius: '6px', padding: '6px 10px', marginBottom: '8px' }}>
+                      📌 Current Log: {shiftData.notes}
+                    </div>
+                  )}
+                  {noteFeedback && (
+                    <div style={{ fontSize: '11px', color: '#00ff88', marginBottom: '6px', fontWeight: 700 }}>
+                      ✓ {noteFeedback}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+                    <input
+                      type="text"
+                      className="cyber-input"
+                      placeholder="e.g. Cash in register: 45,000₸, Headset PC-04 returned"
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      style={{ flex: 1, boxSizing: 'border-box' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveNote}
+                      disabled={!notes.trim()}
+                      className="cyber-button secondary"
+                      style={{ padding: '8px 14px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                    >
+                      💾 SAVE NOTE
+                    </button>
+                  </div>
 
                   <button
                     onClick={handleCloseShift}

@@ -830,6 +830,19 @@ class AdminApiClient {
     return { ok: res.ok, affected_count: data?.affected_count, detail: data?.detail };
   }
 
+  async saveShiftNotes(
+    notes: string,
+    cashierName: string
+  ): Promise<{ ok: boolean; notes?: string; detail?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/shift/notes`, {
+      method: 'PATCH',
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ notes, cashier_name: cashierName }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, notes: data?.notes, detail: data?.detail };
+  }
+
   async fetchTickets(status?: string): Promise<MaintenanceTicketItem[]> {
     try {
       const qs = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';

@@ -536,8 +536,44 @@ async def run_e2e() -> None:
     assert "thermal_alert" in pcs_snapshot[0], "thermal_alert missing on /api/admin/pcs item"
     print(" -> [PASS] Station thermal_alert schema verified.")
 
+    # 23. Arena v2.7: LAN Squad Finder (LFG) & Self Seat Switch
+    print("\n[Step 23] Testing LAN Squad Finder (LFG) & Self Seat Switch...")
+    lfg_res = http_post(
+        "/api/lfg",
+        {
+            "creator_username": "player1",
+            "pc_label": "PC #9",
+            "game": "Counter-Strike 2",
+            "slots_needed": 2,
+            "rank_note": "E2E Premier",
+        },
+    )
+    lfg_id = lfg_res["post"]["id"]
+    joined_lfg = http_post(f"/api/lfg/{lfg_id}/join", {"username": "Vaqlur"})
+    assert joined_lfg.get("post", {}).get("status") == "FULL"
+    http_request("DELETE", f"/api/lfg/{lfg_id}")
+
+    http_post(
+        f"/api/pc/{TEST_PC_A}/unlock",
+        {"username": "player1", "remaining_seconds": 1800, "charge_balance": False},
+    )
+    switched = http_post(f"/api/pc/{TEST_PC_A}/self-switch", {"target_pc_id": TEST_PC_B})
+    assert switched.get("ok") is True
+    http_post(f"/api/pc/{TEST_PC_B}/lock")
+    print(" -> [PASS] LFG squad post + join + self seat switch verified.")
+
+    # 24. Arena v2.7: Cashier Live Shift Handover Notes
+    print("\n[Step 24] Testing Cashier Shift Handover Notes...")
+    shift_note = http_request(
+        "PATCH",
+        "/api/admin/shift/notes",
+        {"notes": "E2E Handover Note Verified", "cashier_name": "E2E Cashier"},
+    )
+    assert shift_note.get("ok") is True  # type: ignore[union-attr]
+    print(" -> [PASS] Live Cashier shift handover note verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 22 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 24 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

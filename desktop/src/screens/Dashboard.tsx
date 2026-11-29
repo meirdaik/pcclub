@@ -1758,6 +1758,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
           <TournamentsTab
             serverUrl={serverUrl}
             username={session.username}
+            pcLabel={pcLabel}
             onBalanceUpdated={(newBal, notice) => {
               onUpdateSession?.({ balanceKzt: newBal });
               if (notice) {

@@ -28,12 +28,14 @@ from app.models.club import DEFAULT_TIMEZONE, Club, Pc
 from app.models.kiosk import (
     AuditLog,
     BarProduct,
+    CashierShift,
     GamingSession,
     MaintenanceTicket,
     PromoCode,
     PromoRedemption,
     SessionStatus,
     SnackOrder,
+    SquadPost,
     Tournament,
     TournamentEntry,
     Transaction,
@@ -1259,7 +1261,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "2.6.0",
+        "version": "2.7.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -1772,3 +1774,254 @@ async def bulk_extend_zone_sessions(
             f"Granted +{body.minutes}m to {len(affected_pcs)} active {zone_filter} station(s)"
         ),
     }
+
+
+# ------------------------------------------------------------------
+# 9. Arena v2.7: LAN Squad Finder (LFG), Self Seat Switch & Handover
+# ------------------------------------------------------------------
+
+
+def _serialize_squad(post: SquadPost) -> dict[str, Any]:
+    members = list(post.members_json or [])
+    return {
+        "id": str(post.id),
+        "creator_username": post.creator_username,
+        "pc_label": post.pc_label,
+        "game": post.game,
+        "slots_needed": int(post.slots_needed),
+        "rank_note": post.rank_note,
+        "members": members,
+        "status": post.status,
+        "created_at": post.created_at.isoformat() if post.created_at else None,
+    }
+
+
+class SquadCreateRequest(BaseModel):
+    creator_username: str = Field(min_length=1, max_length=80)
+    pc_label: str = Field(default="PC #1", max_length=60)
+    game: str = Field(default="Counter-Strike 2", max_length=60)
+    slots_needed: int = Field(ge=2, le=5, default=5)
+    rank_note: str = Field(default="Premier / Chill Queue", max_length=120)
+
+
+class SquadJoinRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+
+
+@public_v2_router.get("/lfg")
+async def list_squad_posts(session: SessionDep) -> list[dict[str, Any]]:
+    """List open and full LAN Squad Finder (LFG) posts across the club."""
+    posts = (
+        await session.scalars(
+            select(SquadPost)
+            .where(SquadPost.status != "CLOSED")
+            .order_by(SquadPost.created_at.desc())
+            .limit(40)
+        )
+    ).all()
+    return [_serialize_squad(p) for p in posts]
+
+
+@public_v2_router.post("/lfg", status_code=201)
+async def create_squad_post(
+    body: SquadCreateRequest,
+    session: SessionDep,
+) -> dict[str, Any]:
+    """Create a new LAN Squad Finder lobby post from a gaming station."""
+    creator = body.creator_username.strip()
+    post = SquadPost(
+        creator_username=creator,
+        pc_label=body.pc_label.strip(),
+        game=body.game.strip(),
+        slots_needed=body.slots_needed,
+        rank_note=body.rank_note.strip() or "Open Queue",
+        members_json=[creator],
+        status="OPEN",
+    )
+    session.add(post)
+    await session.flush()
+    await record_audit(
+        session,
+        "LFG_POST_CREATED",
+        post.pc_label,
+        f"@{creator} looking for squad in {post.game} ({post.slots_needed} slots)",
+        actor=creator,
+    )
+    await session.commit()
+    return {"ok": True, "post": _serialize_squad(post)}
+
+
+@public_v2_router.post("/lfg/{post_id}/join")
+async def join_squad_post(
+    post_id: str,
+    body: SquadJoinRequest,
+    session: SessionDep,
+) -> dict[str, Any]:
+    """Join an existing open LAN Squad Finder lobby."""
+    try:
+        post = await session.get(SquadPost, uuid.UUID(post_id))
+    except Exception:
+        post = None
+    if not post or post.status == "CLOSED":
+        raise HTTPException(status_code=404, detail="Squad post not found or closed")
+
+    player = body.username.strip()
+    members = list(post.members_json or [])
+    if player in members:
+        return {"ok": True, "post": _serialize_squad(post), "detail": "Already in squad"}
+    if len(members) >= post.slots_needed or post.status == "FULL":
+        raise HTTPException(status_code=409, detail="Squad is already full")
+
+    members.append(player)
+    post.members_json = members
+    if len(members) >= post.slots_needed:
+        post.status = "FULL"
+    await session.commit()
+    return {
+        "ok": True,
+        "post": _serialize_squad(post),
+        "detail": f"@{player} joined @{post.creator_username}'s {post.game} squad!",
+    }
+
+
+@public_v2_router.delete("/lfg/{post_id}")
+async def close_squad_post(post_id: str, session: SessionDep) -> dict[str, Any]:
+    """Close/remove a LAN Squad Finder post."""
+    try:
+        post = await session.get(SquadPost, uuid.UUID(post_id))
+    except Exception:
+        post = None
+    if not post:
+        raise HTTPException(status_code=404, detail="Squad post not found")
+    post.status = "CLOSED"
+    await session.commit()
+    return {"ok": True, "detail": "Squad post closed"}
+
+
+class SelfSwitchSeatRequest(BaseModel):
+    target_pc_id: str = Field(min_length=1, max_length=64)
+
+
+def _is_vip_label(label: str | None) -> bool:
+    txt = (label or "").lower()
+    digits = "".join(ch for ch in txt if ch.isdigit())
+    return "vip" in txt or (bool(digits) and int(digits) > 8)
+
+
+@public_v2_router.post("/pc/{pc_id}/self-switch")
+async def self_switch_station(
+    pc_id: str,
+    body: SelfSwitchSeatRequest,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Allow an active player to transfer themselves to a free station in the same zone."""
+    src_pc = await _resolve_pc(session, pc_id)
+    dst_pc = await _resolve_pc(session, body.target_pc_id.strip())
+    if not src_pc or not dst_pc:
+        raise HTTPException(status_code=404, detail="Source or target PC station not found")
+    if src_pc.id == dst_pc.id:
+        raise HTTPException(status_code=400, detail="Source and target stations must differ")
+
+    active_sess = await session.scalar(
+        select(GamingSession)
+        .where(
+            GamingSession.pc_id == src_pc.id,
+            GamingSession.status.in_([SessionStatus.ACTIVE, SessionStatus.PAUSED]),
+        )
+        .order_by(GamingSession.start_time.desc())
+    )
+    if not active_sess:
+        raise HTTPException(status_code=400, detail="No active session found on source station")
+
+    src_is_vip = _is_vip_label(src_pc.label)
+    dst_is_vip = _is_vip_label(dst_pc.label)
+    if not src_is_vip and dst_is_vip:
+        raise HTTPException(
+            status_code=403,
+            detail="Upgrading from Standard to VIP zone requires Cashier approval",
+        )
+
+    dst_key = body.target_pc_id.strip()
+    dst_tel = manager.get_all_states().get(dst_key, {})
+    if dst_pc.session_status in ("BUSY", "PAUSED", "RESERVED") or dst_tel.get("status") in (
+        "BUSY",
+        "PAUSED",
+    ):
+        raise HTTPException(status_code=409, detail=f"{dst_pc.label} is currently occupied")
+    if manager.get_reservation(dst_key):
+        raise HTTPException(status_code=409, detail=f"{dst_pc.label} has an active reservation")
+
+    player = await session.get(User, active_sess.user_id)
+    uname = player.username if player else "player"
+    rem_sec = int(active_sess.remaining_seconds or 0)
+
+    active_sess.pc_id = dst_pc.id
+    src_pc.session_status = "FREE"
+    src_pc.current_user_id = None
+    src_pc.remaining_seconds = 0
+    dst_pc.session_status = "BUSY"
+    dst_pc.current_user_id = active_sess.user_id
+    dst_pc.remaining_seconds = rem_sec
+
+    await record_audit(
+        session,
+        "PLAYER_SELF_SWITCH",
+        f"{src_pc.label} -> {dst_pc.label}",
+        f"@{uname} switched seat with {rem_sec // 60}m remaining",
+        actor=uname,
+    )
+    await session.commit()
+
+    await manager.send_command(pc_id, "LOCK")
+    await manager.send_command(
+        dst_key,
+        "UNLOCK",
+        {
+            "username": uname,
+            "remaining_seconds": rem_sec,
+            "is_admin": False,
+        },
+    )
+    return {
+        "ok": True,
+        "from_pc": src_pc.label,
+        "to_pc": dst_pc.label,
+        "remaining_seconds": rem_sec,
+        "detail": f"Switched from {src_pc.label} to {dst_pc.label}",
+    }
+
+
+class ShiftNoteRequest(BaseModel):
+    notes: str = Field(min_length=1, max_length=255)
+    cashier_name: str = Field(default="Admin Cashier", max_length=100)
+
+
+@admin_v2_router.patch("/shift/notes")
+async def update_active_shift_notes(
+    body: ShiftNoteRequest,
+    session: SessionDep,
+) -> dict[str, Any]:
+    """Append or save live Cashier Shift handover notes before Z-Report closure."""
+    shift = await session.scalar(
+        select(CashierShift).where(CashierShift.is_active == True).limit(1)  # noqa: E712
+    )
+    if not shift:
+        shift = CashierShift(cashier_name=body.cashier_name, is_active=True)
+        session.add(shift)
+        await session.flush()
+
+    stamp = datetime.now(UTC).strftime("%H:%M")
+    entry = f"[{stamp} {body.cashier_name}] {body.notes.strip()}"
+    combined = f"{shift.notes} | {entry}" if shift.notes else entry
+    shift.notes = combined[-255:]
+
+    await record_audit(
+        session,
+        "SHIFT_HANDOVER_NOTE",
+        shift.cashier_name,
+        body.notes.strip()[:200],
+        actor=body.cashier_name,
+    )
+    await session.commit()
+    return {"ok": True, "notes": shift.notes, "detail": "Shift handover note saved"}
