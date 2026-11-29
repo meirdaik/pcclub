@@ -889,6 +889,28 @@ class AdminApiClient {
     return { ok: res.ok, ...data };
   }
 
+  async fetchPlayerHistory(username: string): Promise<{
+    username: string;
+    total_sessions: number;
+    sessions: Array<{
+      id: string;
+      pc_label: string;
+      start_time?: string | null;
+      remaining_seconds: number;
+      status: string;
+      active_game?: string | null;
+    }>;
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/players/${encodeURIComponent(username)}/history`, {
+        headers: this.authHeaders(),
+      });
+      return res.ok ? res.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
   async fetchTickets(status?: string): Promise<MaintenanceTicketItem[]> {
     try {
       const qs = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';

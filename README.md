@@ -1,11 +1,12 @@
-# PC Club — Esports Arena OS v3.1
+# PC Club — Esports Arena OS v3.2
 
 A complete, production-hardened management suite for modern gaming clubs and cyber arenas (built for Kazakhstan & CIS club operations): **FastAPI Backend**, **Windows Kiosk Gaming Shell**, **Cashier & Admin Command Console**, **Lobby Spectator TV Display**, and **React Native / Expo Mobile Client**.
 
 ---
 
-## What's New in Arena OS v3.1 (plus v2.5–v3.0)
+## What's New in Arena OS v3.2 (plus v2.5–v3.1)
 
+- **Player & Admin Play History Viewers (`PlayersModal` & `TournamentsTab`)**: Cashiers toggle between `Wallet Ledger` and `Session History` inside `PlayersModal`, while players browse their own recent stations, games, and play counts in `Tournaments -> Play History`.
 - **Happy Hour Flash Sale Engine (`POST /api/admin/happy-hour` & `/api/arena/happy-hour`)**: Cashiers activate live percentage flash sales (`-10%`, `-20%`, `-30%`) inside `TariffsModal`, broadcasting alerts to online kiosks, lighting up a glowing flash-sale ribbon on `LockScreen`, and posting to the Live Arena Ticker.
 - **Player Play History API (`GET /api/players/{username}/history`)**: Itemized history endpoint tracking each member's recent station sessions and financial transactions.
 - **Cluster Infrastructure Health Matrix (`GET /api/system/health-matrix`)**: Live server health snapshot reporting DB connectivity, online station count, active sessions, open ticket queue, and audit log volume.

@@ -73,5 +73,6 @@ async def test_system_health_matrix_v30(v30_client: httpx.AsyncClient) -> None:
     assert data["version"] == "3.0.0"
     assert data["status"] == "HEALTHY"
     assert data["db_connected"] is True
+    assert data["uptime_seconds"] >= 0
     assert data["total_pcs"] == 1
     assert datetime.fromisoformat(data["checked_at"])

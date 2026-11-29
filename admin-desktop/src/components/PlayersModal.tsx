@@ -42,6 +42,17 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<ClubUser | null>(null);
   const [transactions, setTransactions] = useState<UserTransaction[]>([]);
+  const [sessionHistory, setSessionHistory] = useState<
+    Array<{
+      id: string;
+      pc_label: string;
+      start_time?: string | null;
+      remaining_seconds: number;
+      status: string;
+      active_game?: string | null;
+    }>
+  >([]);
+  const [ledgerTab, setLedgerTab] = useState<'wallet' | 'sessions'>('wallet');
   const [loadingTx, setLoadingTx] = useState(false);
 
   // Top-up controls
@@ -82,16 +93,21 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
   useEffect(() => {
     if (!selected) {
       setTransactions([]);
+      setSessionHistory([]);
       setEditBirthDate('');
       return;
     }
     setEditBirthDate(selected.birth_date || '');
     setLoadingTx(true);
-    api.fetchUserTransactions(selected.id).then((txs) => {
+    Promise.all([
+      api.fetchUserTransactions(selected.id),
+      api.fetchPlayerHistory(selected.username),
+    ]).then(([txs, hist]) => {
       setTransactions(txs);
+      setSessionHistory(hist?.sessions || []);
       setLoadingTx(false);
     });
-  }, [selected?.id, selected?.birth_date]);
+  }, [selected?.id, selected?.username, selected?.birth_date]);
 
   const handleSaveBirthDate = async () => {
     if (!selected) return;
@@ -547,15 +563,63 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
                     </div>
                   )}
 
-                  {/* Transaction Ledger */}
+                  {/* Transaction Ledger & Play History */}
                   <div style={styles.txBox}>
-                    <div style={styles.sectionLabel}>
-                      <History size={13} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                      RECENT WALLET LEDGER ({transactions.length})
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+                      <div style={{ ...styles.sectionLabel, marginBottom: 0 }}>
+                        <History size={13} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                        {ledgerTab === 'wallet'
+                          ? `RECENT WALLET LEDGER (${transactions.length})`
+                          : `PLAY HISTORY (${sessionHistory.length})`}
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setLedgerTab('wallet')}
+                          className={`cyber-button ${ledgerTab === 'wallet' ? '' : 'secondary'}`}
+                          style={{ padding: '4px 10px', fontSize: '10px' }}
+                        >
+                          💳 WALLET ({transactions.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLedgerTab('sessions')}
+                          className={`cyber-button ${ledgerTab === 'sessions' ? '' : 'secondary'}`}
+                          style={{ padding: '4px 10px', fontSize: '10px' }}
+                        >
+                          🎮 SESSIONS ({sessionHistory.length})
+                        </button>
+                      </div>
                     </div>
                     <div style={styles.txList}>
                       {loadingTx ? (
-                        <div style={styles.emptyMsg}>Loading transactions...</div>
+                        <div style={styles.emptyMsg}>Loading activity history...</div>
+                      ) : ledgerTab === 'sessions' ? (
+                        sessionHistory.length === 0 ? (
+                          <div style={styles.emptyMsg}>No PC sessions recorded yet.</div>
+                        ) : (
+                          sessionHistory.map((sess) => (
+                            <div key={sess.id} style={styles.txRow}>
+                              <div>
+                                <div style={{ fontSize: '12px', color: '#e2e8f0', fontWeight: 700 }}>
+                                  {sess.pc_label} • {sess.active_game || 'SENET Arena'}
+                                </div>
+                                <div style={{ fontSize: '10px', color: '#64748b' }}>
+                                  {sess.start_time ? new Date(sess.start_time).toLocaleString() : 'Recent'}
+                                </div>
+                              </div>
+                              <span
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  color: sess.status === 'ACTIVE' ? '#00ff88' : '#00f0ff',
+                                }}
+                              >
+                                {sess.status} ({Math.round(sess.remaining_seconds / 60)}m)
+                              </span>
+                            </div>
+                          ))
+                        )
                       ) : transactions.length === 0 ? (
                         <div style={styles.emptyMsg}>No transactions recorded yet.</div>
                       ) : (

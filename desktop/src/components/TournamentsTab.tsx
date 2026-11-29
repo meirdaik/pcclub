@@ -15,6 +15,15 @@ interface SquadPostItem {
   status: 'OPEN' | 'FULL' | 'CLOSED' | string;
 }
 
+interface PlayerHistoryRow {
+  id: string;
+  pc_label: string;
+  start_time?: string | null;
+  remaining_seconds: number;
+  status: string;
+  active_game?: string | null;
+}
+
 interface TournamentsTabProps {
   serverUrl: string;
   username: string;
@@ -24,10 +33,12 @@ interface TournamentsTabProps {
 
 export default function TournamentsTab({ serverUrl, username, pcLabel = 'PC Station', onBalanceUpdated }: TournamentsTabProps) {
   const { t } = useLanguage();
-  const [viewMode, setViewMode] = useState<'cups' | 'hof' | 'lfg'>('cups');
+  const [viewMode, setViewMode] = useState<'cups' | 'hof' | 'lfg' | 'history'>('cups');
   const [tournaments, setTournaments] = useState<TournamentItem[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [lfgPosts, setLfgPosts] = useState<SquadPostItem[]>([]);
+  const [playHistory, setPlayHistory] = useState<PlayerHistoryRow[]>([]);
+  const [totalPlayedSessions, setTotalPlayedSessions] = useState(0);
   const [lfgGame, setLfgGame] = useState('Counter-Strike 2');
   const [lfgSlots, setLfgSlots] = useState(5);
   const [lfgNote, setLfgNote] = useState('Chill Premier / Faceit Queue');
@@ -41,10 +52,11 @@ export default function TournamentsTab({ serverUrl, username, pcLabel = 'PC Stat
   const loadTournaments = useCallback(async () => {
     setLoading(true);
     try {
-      const [cupRes, hofRes, lfgRes] = await Promise.all([
+      const [cupRes, hofRes, lfgRes, histRes] = await Promise.all([
         fetch(`${serverUrl}/api/tournaments`),
         fetch(`${serverUrl}/api/leaderboard`),
         fetch(`${serverUrl}/api/lfg`),
+        fetch(`${serverUrl}/api/players/${encodeURIComponent(username)}/history`),
       ]);
       if (cupRes.ok) {
         const list: TournamentItem[] = await cupRes.json();
@@ -59,12 +71,17 @@ export default function TournamentsTab({ serverUrl, username, pcLabel = 'PC Stat
         const posts = await lfgRes.json();
         setLfgPosts(Array.isArray(posts) ? posts : []);
       }
+      if (histRes.ok) {
+        const hData = await histRes.json();
+        setPlayHistory(Array.isArray(hData?.sessions) ? hData.sessions : []);
+        setTotalPlayedSessions(Number(hData?.total_sessions || 0));
+      }
     } catch {
       // ignore offline error
     } finally {
       setLoading(false);
     }
-  }, [serverUrl]);
+  }, [serverUrl, username]);
 
   useEffect(() => {
     loadTournaments();
@@ -193,6 +210,17 @@ export default function TournamentsTab({ serverUrl, username, pcLabel = 'PC Stat
           >
             🎮 SQUAD LFG ({lfgPosts.length})
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              cyberSfx.playClick();
+              setViewMode('history');
+            }}
+            className={`cyber-button ${viewMode === 'history' ? '' : 'secondary'}`}
+            style={{ padding: '8px 16px', fontSize: '12px' }}
+          >
+            📜 PLAY HISTORY ({totalPlayedSessions})
+          </button>
         </div>
         <button
           type="button"
@@ -207,7 +235,49 @@ export default function TournamentsTab({ serverUrl, username, pcLabel = 'PC Stat
         </button>
       </div>
 
-      {viewMode === 'lfg' ? (
+      {viewMode === 'history' ? (
+        <div className="glass-panel" style={{ flex: 1, padding: '22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontFamily: 'var(--font-cyber)', fontSize: '16px', fontWeight: 900, color: '#fff' }}>
+              📜 MY ARENA PLAY HISTORY — @{username.toUpperCase()}
+            </span>
+            <span style={{ fontSize: '12px', color: '#00ff88', fontWeight: 700 }}>
+              Total Sessions: {totalPlayedSessions}
+            </span>
+          </div>
+          {playHistory.length === 0 ? (
+            <div style={styles.emptyMsg}>No previous PC sessions recorded yet for @{username}.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {playHistory.map((sess) => (
+                <div
+                  key={sess.id}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '110px 1fr 140px 180px',
+                    alignItems: 'center',
+                    padding: '10px 14px',
+                    borderRadius: '9px',
+                    backgroundColor: 'rgba(7, 9, 19, 0.58)',
+                    border: '1px solid rgba(255,255,255,0.08)',
+                  }}
+                >
+                  <strong style={{ color: '#00f0ff', fontSize: '13px' }}>{sess.pc_label}</strong>
+                  <span style={{ color: '#fff', fontWeight: 700, fontSize: '13px' }}>
+                    {sess.active_game || 'SENET Launcher'}
+                  </span>
+                  <span style={{ color: sess.status === 'ACTIVE' ? '#00ff88' : '#94a3b8', fontSize: '11px', fontWeight: 800 }}>
+                    {sess.status} ({Math.round(sess.remaining_seconds / 60)}m)
+                  </span>
+                  <span style={{ textAlign: 'right', fontSize: '11px', color: '#64748b' }}>
+                    {sess.start_time ? new Date(sess.start_time).toLocaleString() : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : viewMode === 'lfg' ? (
         <div className="glass-panel" style={{ flex: 1, padding: '20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
             <div>

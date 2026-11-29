@@ -55,6 +55,7 @@ _HAPPY_HOUR_STATE: dict[str, Any] = {
     "label": "Cyber Flash Happy Hour",
     "updated_at": None,
 }
+_BOOT_TIME = datetime.now(UTC)
 
 
 async def record_audit(
@@ -1267,7 +1268,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "3.1.0",
+        "version": "3.2.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2258,6 +2259,7 @@ async def get_system_health_matrix(
         "version": "3.0.0",
         "status": "HEALTHY",
         "db_connected": True,
+        "uptime_seconds": max(0, int((datetime.now(UTC) - _BOOT_TIME).total_seconds())),
         "total_pcs": len(pcs),
         "online_pcs": online_pcs,
         "active_sessions": int(active_sessions),
