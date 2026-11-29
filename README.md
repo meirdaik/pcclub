@@ -1,6 +1,16 @@
-# PC Club — Esports Arena OS v2.0
+# PC Club — Esports Arena OS v2.5
 
-A complete, production-hardened management suite for modern gaming clubs and cyber arenas (built for Kazakhstan & CIS club operations): **FastAPI Backend**, **Windows Kiosk Gaming Shell**, **Cashier & Admin Command Console**, and **React Native / Expo Mobile Client**.
+A complete, production-hardened management suite for modern gaming clubs and cyber arenas (built for Kazakhstan & CIS club operations): **FastAPI Backend**, **Windows Kiosk Gaming Shell**, **Cashier & Admin Command Console**, **Lobby Spectator TV Display**, and **React Native / Expo Mobile Client**.
+
+---
+
+## What's New in Arena OS v2.5
+
+- **65" Arena Lobby Spectator Display (`/tv`)**: Live auto-refreshing spectator screen showing free/busy seats across Standard & VIP zones, active tournament prize pool, and club Hall of Fame rankings.
+- **Hardware Help Desk & Ticket Lifecycle**: Players report station faults (`Peripherals`, `Audio`, `Display`, `Network`, `Hardware`) by priority (`LOW`/`MEDIUM`/`HIGH`); cashiers triage in `TicketsModal`, switch stations to `Maintenance Mode`, and mark tickets `RESOLVED` cleanly.
+- **Hall of Fame Leaderboard (`/api/leaderboard`)**: Ranked esports member table inside the Kiosk `Tournaments` tab with loyalty tiers, cashback badges, total sessions, and lifetime spend.
+- **Excel-Ready UTF-8 BOM Financial Export (`/api/admin/reports/export-csv`)**: One-click financial ledger export directly from `AnalyticsModal` plus a direct `Lobby TV` launcher button.
+- **EN / RU / KZ Multilingual UI, 3 Neon Themes & Web Audio SFX**: Instant localization (`Cyber Cyan`, `Crimson Esports`, `Matrix Emerald` themes, optional mute toggle) across both Kiosk and Admin consoles.
 
 ---
 
@@ -70,12 +80,12 @@ npm run dist:portable
 ## Automated Verification & Test Suites
 
 ```powershell
-# 1. Backend unit + security tests (198 tests) & Ruff linter
+# 1. Backend unit + security tests (200 tests) & Ruff linter
 cd backend
 .\.venv\Scripts\python.exe -m pytest tests/unit -q
-.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py tests/unit/test_arena_v2.py tests/unit/test_security_hardening.py scripts/test_e2e.py
+.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py app/models/__init__.py app/main.py tests/unit/test_arena_v2.py tests/unit/test_arena_v25.py tests/unit/test_security_hardening.py scripts/test_e2e.py
 
-# 2. Live WebSocket + REST End-to-End Suite (requires uvicorn running on :8000)
+# 2. Live WebSocket + REST End-to-End Suite (20 steps; requires uvicorn running on :8000)
 .\.venv\Scripts\python.exe scripts/test_e2e.py
 
 # 3. Mobile domain tests (29 tests)
