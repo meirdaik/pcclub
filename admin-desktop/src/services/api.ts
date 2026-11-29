@@ -866,6 +866,29 @@ class AdminApiClient {
     }
   }
 
+  async fetchHappyHour(): Promise<{ active: boolean; discount_pct: number; label: string } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/arena/happy-hour`, { headers: this.authHeaders() });
+      return res.ok ? res.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async updateHappyHour(
+    active: boolean,
+    discountPct: number,
+    label: string
+  ): Promise<{ ok: boolean; active?: boolean; discount_pct?: number; label?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/admin/happy-hour`, {
+      method: 'POST',
+      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ active, discount_pct: discountPct, label }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, ...data };
+  }
+
   async fetchTickets(status?: string): Promise<MaintenanceTicketItem[]> {
     try {
       const qs = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';

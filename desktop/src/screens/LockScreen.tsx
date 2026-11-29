@@ -65,6 +65,11 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
     reservedFor?: string;
     reservedUntil?: string;
   } | null>(null);
+  const [happyHour, setHappyHour] = useState<{
+    active: boolean;
+    discount_pct: number;
+    label: string;
+  } | null>(null);
 
   // Ref-driven 60fps parallax watermark + micro-tilt hero cards (zero React re-renders)
   const watermarkRef = useRef<HTMLDivElement>(null);
@@ -103,8 +108,20 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
         setSelectedTariff(mapped[0]);
       })
       .catch(() => {});
+
+    const loadHh = () => {
+      fetch(`${serverUrl}/api/arena/happy-hour`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((hh) => {
+          if (active && hh) setHappyHour(hh);
+        })
+        .catch(() => {});
+    };
+    loadHh();
+    const hhTmr = setInterval(loadHh, 15000);
     return () => {
       active = false;
+      clearInterval(hhTmr);
     };
   }, [serverUrl, isVipStation]);
 
@@ -596,6 +613,25 @@ export default function LockScreen({ onUnlock, onOpenAdmin, onOpenAdminPin, onOp
               <h2 style={styles.cardTitle}>{t('playerAuth')}</h2>
               <p style={styles.cardSubtitle}>{t('selectPackage')}</p>
             </div>
+
+            {happyHour?.active && (
+              <div
+                style={{
+                  marginBottom: '12px',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  background: 'linear-gradient(90deg, rgba(255,46,99,0.22), rgba(245,158,11,0.2))',
+                  border: '1px solid #ff2e63',
+                  color: '#fde68a',
+                  fontSize: '12px',
+                  fontWeight: 900,
+                  textAlign: 'center',
+                  letterSpacing: '0.8px',
+                }}
+              >
+                ⚡ HAPPY HOUR FLASH SALE — {happyHour.label.toUpperCase()} (-{happyHour.discount_pct}% OFF)
+              </div>
+            )}
 
             {/* Interactive Tariff Pills (Live from Backend) */}
             <div style={styles.tariffGrid}>

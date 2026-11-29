@@ -23,13 +23,38 @@ export default function TariffsModal({ onClose, onNotify, onUpdated }: TariffsMo
   const [durationMinutes, setDurationMinutes] = useState('180');
   const [priceKzt, setPriceKzt] = useState('2500');
   const [saving, setSaving] = useState(false);
+  const [hhActive, setHhActive] = useState(false);
+  const [hhPct, setHhPct] = useState(20);
+  const [hhLabel, setHhLabel] = useState('Cyber Flash Happy Hour');
 
   const loadTariffs = useCallback(async () => {
     setLoading(true);
-    const list = await api.fetchTariffs();
+    const [list, hh] = await Promise.all([api.fetchTariffs(), api.fetchHappyHour()]);
     setTariffs(list);
+    if (hh) {
+      setHhActive(Boolean(hh.active));
+      setHhPct(Number(hh.discount_pct || 20));
+      setHhLabel(hh.label || 'Cyber Flash Happy Hour');
+    }
     setLoading(false);
   }, []);
+
+  const handleToggleHappyHour = async (nextActive: boolean, pct = hhPct) => {
+    const res = await api.updateHappyHour(nextActive, pct, hhLabel.trim() || 'Cyber Flash Happy Hour');
+    if (res.ok) {
+      setHhActive(Boolean(res.active));
+      setHhPct(Number(res.discount_pct || pct));
+      onNotify(
+        res.active ? 'warning' : 'info',
+        res.active
+          ? `⚡ Happy Hour Flash Sale (-${res.discount_pct}%) activated across club!`
+          : 'Happy Hour Flash Sale disabled'
+      );
+      onUpdated();
+    } else {
+      onNotify('error', 'Failed to update Happy Hour promotion');
+    }
+  };
 
   useEffect(() => {
     loadTariffs();
@@ -113,6 +138,55 @@ export default function TariffsModal({ onClose, onNotify, onUpdated }: TariffsMo
         </div>
 
         <div style={styles.body}>
+          {/* Live Happy Hour Flash Sale Controller */}
+          <div
+            style={{
+              ...styles.createCard,
+              marginBottom: '12px',
+              borderColor: hhActive ? '#ff2e63' : 'rgba(255,255,255,0.1)',
+              backgroundColor: hhActive ? 'rgba(255,46,99,0.12)' : 'rgba(7,9,19,0.55)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+              <span style={{ ...styles.sectionLabel, color: hhActive ? '#ff4d88' : '#00f0ff', marginBottom: 0 }}>
+                ⚡ HAPPY HOUR FLASH SALE {hhActive ? `(ACTIVE -${hhPct}%)` : '(OFF)'}
+              </span>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                {[10, 20, 30].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => {
+                      setHhPct(pct);
+                      if (hhActive) handleToggleHappyHour(true, pct);
+                    }}
+                    className={`cyber-button ${hhPct === pct ? '' : 'secondary'}`}
+                    style={{ padding: '4px 10px', fontSize: '11px' }}
+                  >
+                    -{pct}%
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <input
+                className="cyber-input"
+                value={hhLabel}
+                onChange={(e) => setHhLabel(e.target.value)}
+                placeholder="Flash sale headline..."
+                style={{ flex: 1, padding: '7px 10px', fontSize: '12px' }}
+              />
+              <button
+                type="button"
+                onClick={() => handleToggleHappyHour(!hhActive)}
+                className={`cyber-button ${hhActive ? 'danger' : ''}`}
+                style={{ padding: '8px 14px', fontSize: '11px', whiteSpace: 'nowrap' }}
+              >
+                {hhActive ? '⏹ STOP FLASH SALE' : `⚡ ACTIVATE (-${hhPct}%)`}
+              </button>
+            </div>
+          </div>
+
           {/* Create Form */}
           <form onSubmit={handleCreate} style={styles.createCard}>
             <div style={styles.sectionLabel}>CREATE NEW TARIFF / PACKAGE</div>

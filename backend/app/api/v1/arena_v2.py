@@ -49,6 +49,12 @@ logger = logging.getLogger("pcclub.arena_v2")
 
 # In-memory pending Kaspi QR self-topup invoices (dev/LAN fast lookup)
 _KASPI_INVOICES: dict[str, dict[str, Any]] = {}
+_HAPPY_HOUR_STATE: dict[str, Any] = {
+    "active": False,
+    "discount_pct": 20,
+    "label": "Cyber Flash Happy Hour",
+    "updated_at": None,
+}
 
 
 async def record_audit(
@@ -1261,7 +1267,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "3.0.0",
+        "version": "3.1.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2039,6 +2045,10 @@ async def get_arena_live_ticker(
 ) -> dict[str, Any]:
     """Return real-time arena ticker items (open squads, active cups, promos, free seats)."""
     items: list[dict[str, str]] = []
+    if _HAPPY_HOUR_STATE.get("active"):
+        lbl = _HAPPY_HOUR_STATE.get("label", "Happy Hour")
+        pct = _HAPPY_HOUR_STATE.get("discount_pct", 20)
+        items.append({"tag": "SALE", "text": f"{lbl} (-{pct}% OFF)"})
 
     pcs = (await session.scalars(select(Pc))).all()
     all_states = manager.get_all_states()
@@ -2254,4 +2264,113 @@ async def get_system_health_matrix(
         "open_tickets": int(open_tickets),
         "audit_events": int(audit_events),
         "checked_at": datetime.now(UTC).isoformat(),
+    }
+
+
+# ------------------------------------------------------------------
+# 12. Arena v3.1: Live Happy Hour Flash Sale & Player Play History
+# ------------------------------------------------------------------
+
+
+class HappyHourRequest(BaseModel):
+    active: bool = True
+    discount_pct: int = Field(ge=5, le=50, default=20)
+    label: str = Field(default="Cyber Flash Happy Hour", min_length=2, max_length=100)
+
+
+@public_v2_router.get("/arena/happy-hour")
+async def get_happy_hour_status() -> dict[str, Any]:
+    """Return current club-wide Happy Hour / Flash Sale promotion banner state."""
+    return dict(_HAPPY_HOUR_STATE)
+
+
+@admin_v2_router.post("/happy-hour")
+async def update_happy_hour_status(
+    body: HappyHourRequest,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Toggle club-wide Happy Hour flash sale banner and notify online kiosks."""
+    _HAPPY_HOUR_STATE["active"] = bool(body.active)
+    _HAPPY_HOUR_STATE["discount_pct"] = int(body.discount_pct)
+    _HAPPY_HOUR_STATE["label"] = body.label.strip()
+    _HAPPY_HOUR_STATE["updated_at"] = datetime.now(UTC).isoformat()
+
+    status_word = "ACTIVE" if body.active else "OFF"
+    await record_audit(
+        session,
+        "HAPPY_HOUR_UPDATED",
+        "Club Arena",
+        f"Happy Hour {status_word}: {body.label.strip()} (-{body.discount_pct}%)",
+    )
+    await session.commit()
+
+    if body.active:
+        await manager.broadcast_command(
+            "BROADCAST",
+            {
+                "title": f"⚡ FLASH SALE (-{body.discount_pct}% OFF)",
+                "message": f"{body.label.strip()} is now LIVE at all stations!",
+            },
+        )
+    return {"ok": True, **_HAPPY_HOUR_STATE}
+
+
+@public_v2_router.get("/players/{username}/history")
+async def get_player_play_history(
+    username: str,
+    session: SessionDep,
+) -> dict[str, Any]:
+    """Return recent gaming sessions and wallet ledger entries for a club member."""
+    user = await session.scalar(select(User).where(User.username == username.strip()))
+    if not user:
+        raise HTTPException(status_code=404, detail="Player not found")
+
+    sess_rows = (
+        await session.execute(
+            select(GamingSession, Pc.label)
+            .outerjoin(Pc, GamingSession.pc_id == Pc.id)
+            .where(GamingSession.user_id == user.id)
+            .order_by(GamingSession.start_time.desc())
+            .limit(15)
+        )
+    ).all()
+    tx_rows = (
+        await session.scalars(
+            select(Transaction)
+            .where(Transaction.user_id == user.id)
+            .order_by(Transaction.created_at.desc())
+            .limit(15)
+        )
+    ).all()
+    total_sessions = (
+        await session.scalar(
+            select(func.count(GamingSession.id)).where(GamingSession.user_id == user.id)
+        )
+    ) or 0
+
+    return {
+        "username": user.username,
+        "total_sessions": int(total_sessions),
+        "sessions": [
+            {
+                "id": str(s.id),
+                "pc_label": pc_lbl or "PC Station",
+                "start_time": s.start_time.isoformat() if s.start_time else None,
+                "remaining_seconds": int(s.remaining_seconds or 0),
+                "status": s.status,
+                "active_game": s.active_game,
+            }
+            for s, pc_lbl in sess_rows
+        ],
+        "recent_transactions": [
+            {
+                "id": str(tx.id),
+                "type": tx.type,
+                "amount_kzt": int(tx.amount_kzt),
+                "description": tx.description,
+                "created_at": tx.created_at.isoformat() if tx.created_at else None,
+            }
+            for tx in tx_rows
+        ],
     }

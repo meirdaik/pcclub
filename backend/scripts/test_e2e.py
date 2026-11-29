@@ -598,8 +598,25 @@ async def run_e2e() -> None:
     on_cnt, tot_cnt = hm.get("online_pcs"), hm.get("total_pcs")
     print(f" -> [PASS] Health Matrix ({on_cnt}/{tot_cnt} online) verified.")
 
+    # 28. Arena v3.1: Happy Hour Flash Sale & Player Play History
+    print("\n[Step 28] Testing Happy Hour Flash Sale & Player History...")
+    hh_on = http_post(
+        "/api/admin/happy-hour",
+        {"active": True, "discount_pct": 20, "label": "E2E Cyber Flash Sale"},
+    )
+    assert isinstance(hh_on, dict) and hh_on.get("active") is True
+    hh_get = http_get("/api/arena/happy-hour")
+    assert isinstance(hh_get, dict) and hh_get.get("active") is True
+    http_post(
+        "/api/admin/happy-hour",
+        {"active": False, "discount_pct": 20, "label": "Cyber Flash Happy Hour"},
+    )
+    hist = http_get("/api/players/player1/history")
+    assert isinstance(hist, dict) and hist.get("total_sessions", 0) >= 1
+    print(" -> [PASS] Happy Hour Flash Sale & Player History verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 27 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 28 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 
