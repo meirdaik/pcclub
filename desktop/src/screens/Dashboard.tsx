@@ -366,6 +366,7 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
   const [ticketPriority, setTicketPriority] = useState<'LOW' | 'MEDIUM' | 'HIGH'>('MEDIUM');
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [receiptExitConfirm, setReceiptExitConfirm] = useState(false);
+  const [tickerItems, setTickerItems] = useState<Array<{ tag: string; text: string }>>([]);
 
   const [secondsLeft, setSecondsLeft] = useState<number>(session.remainingSeconds);
   const [activeTab, setActiveTab] = useState<TabType>('games');
@@ -534,7 +535,18 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
     loadStationOrders();
     loadLoyalty();
     loadLiveBarMenu();
-  }, [loadStationOrders, loadLoyalty, loadLiveBarMenu]);
+    const fetchTicker = () => {
+      fetch(`${serverUrl}/api/arena/ticker`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (Array.isArray(data?.items)) setTickerItems(data.items);
+        })
+        .catch(() => {});
+    };
+    fetchTicker();
+    const tmr = setInterval(fetchTicker, 30000);
+    return () => clearInterval(tmr);
+  }, [loadStationOrders, loadLoyalty, loadLiveBarMenu, serverUrl]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1269,6 +1281,62 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
       {launchToast && (
         <div style={styles.toastBanner}>
           <span>⚡ {launchToast}</span>
+        </div>
+      )}
+
+      {/* Live Arena Ticker Strip (Seats, LFG Squads, Cups & Promos) */}
+      {tickerItems.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap',
+            padding: '6px 12px',
+            borderRadius: '8px',
+            backgroundColor: 'rgba(10, 15, 32, 0.72)',
+            border: '1px solid rgba(0, 240, 255, 0.16)',
+            flexShrink: 0,
+          }}
+        >
+          {tickerItems.slice(0, 5).map((item, idx) => {
+            const tagColor =
+              item.tag === 'LFG'
+                ? '#c084fc'
+                : item.tag === 'CUP'
+                ? '#fbbf24'
+                : item.tag === 'PROMO'
+                ? '#ff4d88'
+                : '#00ff88';
+            const clickable = item.tag === 'LFG' || item.tag === 'CUP';
+            return (
+              <button
+                key={`${item.tag}-${idx}`}
+                type="button"
+                onClick={() => {
+                  if (clickable) {
+                    cyberSfx.playClick();
+                    setActiveTab('tournaments');
+                  }
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '3px 9px',
+                  borderRadius: '6px',
+                  border: `1px solid ${tagColor}44`,
+                  backgroundColor: `${tagColor}14`,
+                  color: '#e2e8f0',
+                  fontSize: '11px',
+                  cursor: clickable ? 'pointer' : 'default',
+                }}
+              >
+                <span style={{ fontWeight: 900, color: tagColor, fontSize: '10px' }}>{item.tag}</span>
+                <span>{item.text}</span>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -2037,6 +2105,10 @@ export default function Dashboard({ session, onSessionEnd, onUpdateSession }: Da
           exitConfirmMode={receiptExitConfirm}
           onClose={() => setShowReceiptModal(false)}
           onConfirmExit={handleConfirmLockExit}
+          onSeatSwitched={() => {
+            setShowReceiptModal(false);
+            onSessionEnd();
+          }}
         />
       )}
       </div>

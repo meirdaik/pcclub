@@ -572,8 +572,15 @@ async def run_e2e() -> None:
     assert shift_note.get("ok") is True  # type: ignore[union-attr]
     print(" -> [PASS] Live Cashier shift handover note verified.")
 
+    # 25. Arena v2.8: Live Arena Ticker Feed
+    print("\n[Step 25] Testing Live Arena Ticker Feed...")
+    ticker = http_get("/api/arena/ticker")
+    assert isinstance(ticker, dict) and ticker.get("version") == "2.8.0"
+    assert any(it.get("tag") == "ARENA" for it in ticker.get("items", []))
+    print(f" -> [PASS] Arena Live Ticker ({len(ticker.get('items', []))} items) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 24 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 25 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

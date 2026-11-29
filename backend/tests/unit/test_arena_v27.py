@@ -158,3 +158,11 @@ async def test_lfg_squad_board_self_switch_and_shift_notes(
     )
     assert note_res.status_code == 200
     assert "POS float 50,000 KZT" in note_res.json()["notes"]
+
+    # 4. Arena Live Ticker feed v2.8
+    ticker_res = await v27_client.get("/api/arena/ticker")
+    assert ticker_res.status_code == 200
+    ticker_data = ticker_res.json()
+    assert ticker_data["version"] == "2.8.0"
+    assert len(ticker_data["items"]) >= 1
+    assert any(it["tag"] == "ARENA" for it in ticker_data["items"])

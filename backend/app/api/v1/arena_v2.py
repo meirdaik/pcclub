@@ -1261,7 +1261,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "2.7.0",
+        "version": "2.8.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2025,3 +2025,76 @@ async def update_active_shift_notes(
     )
     await session.commit()
     return {"ok": True, "notes": shift.notes, "detail": "Shift handover note saved"}
+
+
+# ------------------------------------------------------------------
+# 10. Arena v2.8: Live Arena Ticker Feed
+# ------------------------------------------------------------------
+
+
+@public_v2_router.get("/arena/ticker")
+async def get_arena_live_ticker(
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Return real-time arena ticker items (open squads, active cups, promos, free seats)."""
+    items: list[dict[str, str]] = []
+
+    pcs = (await session.scalars(select(Pc))).all()
+    all_states = manager.get_all_states()
+    free_count = 0
+    for pc in pcs:
+        digits = "".join(ch for ch in (pc.label or "") if ch.isdigit())
+        c_key = f"pc-{int(digits):03d}" if digits else str(pc.id)
+        tel = all_states.get(c_key) or {}
+        st = tel.get("status", pc.session_status or "FREE")
+        if st == "FREE":
+            free_count += 1
+    items.append({"tag": "ARENA", "text": f"{free_count} / {len(pcs)} Gaming Seats Ready Now"})
+
+    squads = (
+        await session.scalars(
+            select(SquadPost)
+            .where(SquadPost.status == "OPEN")
+            .order_by(SquadPost.created_at.desc())
+            .limit(3)
+        )
+    ).all()
+    for sq in squads:
+        m_cnt = len(sq.members_json or [])
+        items.append(
+            {
+                "tag": "LFG",
+                "text": (
+                    f"{sq.game} ({m_cnt}/{sq.slots_needed}) @ {sq.pc_label} "
+                    f"— @{sq.creator_username}"
+                ),
+            }
+        )
+
+    cups = (
+        await session.scalars(
+            select(Tournament)
+            .where(Tournament.status.in_(["REGISTRATION", "LIVE"]))
+            .order_by(Tournament.created_at.desc())
+            .limit(2)
+        )
+    ).all()
+    for cup in cups:
+        items.append(
+            {
+                "tag": "CUP",
+                "text": f"{cup.name} • Prize Pool {cup.prize_pool_kzt:,} KZT ({cup.status})",
+            }
+        )
+
+    promos = (
+        await session.scalars(
+            select(PromoCode).where(PromoCode.is_active == True).limit(2)  # noqa: E712
+        )
+    ).all()
+    for pr in promos:
+        unit = "KZT" if pr.reward_type == "BONUS_KZT" else "MIN"
+        items.append({"tag": "PROMO", "text": f"Use code {pr.code} (+{pr.value} {unit})"})
+
+    return {"version": "2.8.0", "items": items}

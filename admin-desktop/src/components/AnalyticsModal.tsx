@@ -17,6 +17,7 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
   const [tab, setTab] = useState<'overview' | 'shifts' | 'ledger' | 'audit'>('overview');
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState(false);
+  const [auditFilter, setAuditFilter] = useState('');
 
   const loadAll = async () => {
     setLoading(true);
@@ -452,7 +453,15 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
                     Immutable security & cashier audit log ({auditLogs.length} events) • KZ Curfew ({curfew?.club_local_time || '--:--'})
                   </span>
                 </div>
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <input
+                    type="text"
+                    placeholder="Filter action / target / actor..."
+                    value={auditFilter}
+                    onChange={(e) => setAuditFilter(e.target.value)}
+                    className="cyber-input"
+                    style={{ padding: '5px 10px', fontSize: '11px', width: '210px' }}
+                  />
                   <button
                     type="button"
                     disabled={busyAction}
@@ -474,12 +483,23 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
                 </div>
               </div>
 
-              {auditLogs.length === 0 ? (
-                <div style={{ textAlign: 'center', color: '#64748b', padding: '40px' }}>
-                  No audit events logged yet. Actions like deposits, promos, restocks, and curfew enforcement appear here.
-                </div>
-              ) : (
-                auditLogs.map((log) => (
+              {(() => {
+                const q = auditFilter.trim().toLowerCase();
+                const visibleLogs = q
+                  ? auditLogs.filter((l) =>
+                      `${l.action} ${l.target} ${l.actor} ${l.details}`.toLowerCase().includes(q)
+                    )
+                  : auditLogs;
+                if (visibleLogs.length === 0) {
+                  return (
+                    <div style={{ textAlign: 'center', color: '#64748b', padding: '40px' }}>
+                      {auditLogs.length === 0
+                        ? 'No audit events logged yet. Actions like deposits, promos, restocks, and curfew enforcement appear here.'
+                        : `No audit events match "${auditFilter}".`}
+                    </div>
+                  );
+                }
+                return visibleLogs.map((log) => (
                   <div key={log.id} style={styles.miniRow}>
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -506,8 +526,8 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
                       {log.created_at ? new Date(log.created_at).toLocaleString() : ''}
                     </span>
                   </div>
-                ))
-              )}
+                ));
+              })()}
             </div>
           )}
         </div>

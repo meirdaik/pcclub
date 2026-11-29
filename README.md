@@ -1,11 +1,14 @@
-# PC Club — Esports Arena OS v2.7
+# PC Club — Esports Arena OS v2.8
 
 A complete, production-hardened management suite for modern gaming clubs and cyber arenas (built for Kazakhstan & CIS club operations): **FastAPI Backend**, **Windows Kiosk Gaming Shell**, **Cashier & Admin Command Console**, **Lobby Spectator TV Display**, and **React Native / Expo Mobile Client**.
 
 ---
 
-## What's New in Arena OS v2.7, v2.6 & v2.5
+## What's New in Arena OS v2.8, v2.7, v2.6 & v2.5
 
+- **Live Arena Ticker Strip (`GET /api/arena/ticker`)**: Real-time header ticker across the Kiosk shell highlighting free seats, open LAN LFG squads, active tournament prize pools, and promo voucher codes (one-click jump to Tournaments/LFG).
+- **Kiosk Self-Service Seat Switcher UI (`SessionReceiptModal.tsx`)**: Expandable same-zone free seat selector inside the Session Invoice modal triggering `POST /api/pc/{pc_id}/self-switch`.
+- **Audit Log Search Filter (`AnalyticsModal.tsx`)**: Instant filter bar across `action`, `target`, `actor`, and `details` inside the Admin Audit & Compliance tab.
 - **LAN Squad Finder / LFG Board (`/api/lfg`)**: Players post and join in-club LFG squads (`CS2`, `Dota 2`, `Valorant`, `Apex`, `PUBG`) from the Kiosk `Tournaments -> Squad LFG` tab with automatic `FULL` tracking.
 - **Player Self-Service Seat Switch (`POST /api/pc/{pc_id}/self-switch`)**: Atomic same-zone free seat transfer in DB + WebSocket (`LOCK`/`UNLOCK`) with VIP upgrade guard and audit logging.
 - **Live Cashier Shift Handover Notes (`PATCH /api/admin/shift/notes`)**: Cashiers record timestamped shift handover notes directly inside `ShiftModal` before printing the Z-Report.
@@ -91,7 +94,7 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest tests/unit -q
 .\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py app/models/__init__.py app/main.py tests/unit/test_arena_v2.py tests/unit/test_arena_v25.py tests/unit/test_arena_v26.py tests/unit/test_arena_v27.py tests/unit/test_security_hardening.py scripts/test_e2e.py
 
-# 2. Live WebSocket + REST End-to-End Suite (24 steps; requires uvicorn running on :8000)
+# 2. Live WebSocket + REST End-to-End Suite (25 steps; requires uvicorn running on :8000)
 .\.venv\Scripts\python.exe scripts/test_e2e.py
 
 # 3. Mobile domain tests (29 tests)

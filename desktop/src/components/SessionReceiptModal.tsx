@@ -28,12 +28,20 @@ interface ActiveReceiptData {
   generated_at: string;
 }
 
+interface LiveSeatOption {
+  pc_id: string;
+  label: string;
+  zone: string;
+  status: string;
+}
+
 interface SessionReceiptModalProps {
   serverUrl: string;
   pcId: string;
   exitConfirmMode?: boolean;
   onClose: () => void;
   onConfirmExit?: () => void;
+  onSeatSwitched?: (toLabel: string) => void;
 }
 
 export default function SessionReceiptModal({
@@ -42,10 +50,16 @@ export default function SessionReceiptModal({
   exitConfirmMode = false,
   onClose,
   onConfirmExit,
+  onSeatSwitched,
 }: SessionReceiptModalProps) {
   const [receipt, setReceipt] = useState<ActiveReceiptData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showSwitchPanel, setShowSwitchPanel] = useState(false);
+  const [freeSeats, setFreeSeats] = useState<LiveSeatOption[]>([]);
+  const [targetSeatId, setTargetSeatId] = useState('');
+  const [switchStatus, setSwitchStatus] = useState<string | null>(null);
+  const [switching, setSwitching] = useState(false);
 
   const loadReceipt = async () => {
     setLoading(true);
@@ -67,6 +81,62 @@ export default function SessionReceiptModal({
   useEffect(() => {
     loadReceipt();
   }, [serverUrl, pcId]);
+
+  const loadFreeSeats = async () => {
+    cyberSfx.playClick();
+    const nextShow = !showSwitchPanel;
+    setShowSwitchPanel(nextShow);
+    setSwitchStatus(null);
+    if (!nextShow) return;
+    try {
+      const res = await fetch(`${serverUrl}/api/arena/live-board`);
+      if (res.ok) {
+        const board = await res.json();
+        const stations: LiveSeatOption[] = Array.isArray(board?.stations) ? board.stations : [];
+        const srcNum = Number((pcId.match(/\d+/) || ['1'])[0]);
+        const srcVip = srcNum > 8;
+        const candidates = stations.filter((s) => {
+          if (s.pc_id === pcId || s.status !== 'FREE') return false;
+          const isVipZone = (s.zone || '').toLowerCase().includes('vip');
+          return srcVip ? true : !isVipZone;
+        });
+        setFreeSeats(candidates);
+        if (candidates[0]) setTargetSeatId(candidates[0].pc_id);
+      }
+    } catch {
+      setFreeSeats([]);
+    }
+  };
+
+  const handleSelfSwitch = async () => {
+    if (!targetSeatId) return;
+    setSwitching(true);
+    setSwitchStatus(null);
+    cyberSfx.playClick();
+    try {
+      const res = await fetch(`${serverUrl}/api/pc/${encodeURIComponent(pcId)}/self-switch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_pc_id: targetSeatId }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        cyberSfx.playSuccess();
+        const toLabel = json?.to_pc || targetSeatId;
+        setSwitchStatus(`✓ Moved session to ${toLabel}! Locking this desk...`);
+        setTimeout(() => {
+          onSeatSwitched?.(toLabel);
+        }, 1200);
+      } else {
+        cyberSfx.playError();
+        setSwitchStatus(json?.detail || json?.error?.message || 'Unable to switch seat.');
+      }
+    } catch {
+      setSwitchStatus('Offline: unable to reach club server.');
+    } finally {
+      setSwitching(false);
+    }
+  };
 
   const fmtTime = (sec: number) => {
     const h = Math.floor(sec / 3600);
@@ -173,6 +243,58 @@ export default function SessionReceiptModal({
                   </span>
                 </div>
               </div>
+
+              {/* Self-Service Same-Zone Free Seat Switch */}
+              {!exitConfirmMode && (
+                <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={loadFreeSeats}
+                    className="cyber-button secondary"
+                    style={{ width: '100%', padding: '8px 12px', fontSize: '11px' }}
+                  >
+                    {showSwitchPanel ? '▲ HIDE SEAT SWITCHER' : '🔀 MOVE TO ANOTHER FREE PC SEAT'}
+                  </button>
+                  {showSwitchPanel && (
+                    <div style={{ marginTop: '8px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                      {freeSeats.length === 0 ? (
+                        <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                          No free stations currently available in your zone.
+                        </span>
+                      ) : (
+                        <>
+                          <select
+                            value={targetSeatId}
+                            onChange={(e) => setTargetSeatId(e.target.value)}
+                            className="cyber-input"
+                            style={{ flex: 1, padding: '7px 10px', fontSize: '12px' }}
+                          >
+                            {freeSeats.map((s) => (
+                              <option key={s.pc_id} value={s.pc_id}>
+                                {s.label} ({s.zone})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={switching || !targetSeatId}
+                            onClick={handleSelfSwitch}
+                            className="cyber-button"
+                            style={{ padding: '7px 12px', fontSize: '11px' }}
+                          >
+                            {switching ? 'MOVING...' : 'MOVE NOW'}
+                          </button>
+                        </>
+                      )}
+                      {switchStatus && (
+                        <div style={{ width: '100%', fontSize: '11px', color: switchStatus.startsWith('✓') ? '#00ff88' : '#fbbf24', fontWeight: 700 }}>
+                          {switchStatus}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

@@ -74,7 +74,7 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title="PC Club Arena OS API", version="2.7.0", lifespan=_lifespan)
+    app = FastAPI(title="PC Club Arena OS API", version="2.8.0", lifespan=_lifespan)
     register_error_handlers(app)
 
     # Register security middlewares BEFORE CORS so CORS headers still attach to 401/429 responses
@@ -576,7 +576,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "server_url": f"http://{lan_ip}:8000",
             "ws_url": f"ws://{lan_ip}:8000",
             "local_url": "http://127.0.0.1:8000",
-            "version": "2.7.0",
+            "version": "2.8.0",
         }
 
     return app
