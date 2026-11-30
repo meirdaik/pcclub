@@ -730,8 +730,16 @@ async def run_e2e() -> None:
     http_request("DELETE", f"/api/admin/tournaments/{cloned['tournament']['id']}")
     print(" -> [PASS] Tournament quick-clone & cleanup verified.")
 
+    # 39. Arena v4.3: Shift Cash Drawer Summary & Variance
+    print("\n[Step 39] Testing Shift Cash Drawer Summary v4.3...")
+    sh_sum = http_get("/api/admin/shift/summary")
+    assert isinstance(sh_sum, dict) and sh_sum.get("version") == "4.3.0"
+    assert "expected_drawer_cash_kzt" in sh_sum and "kaspi_kzt" in sh_sum
+    exp_cash = sh_sum.get("expected_drawer_cash_kzt")
+    print(f" -> [PASS] Shift cash summary (expected_cash={exp_cash} KZT) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 38 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 39 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

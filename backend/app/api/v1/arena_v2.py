@@ -1278,7 +1278,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "4.2.0",
+        "version": "4.3.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -3141,4 +3141,73 @@ async def clone_tournament(tournament_id: str, session: SessionDep) -> dict[str,
             "bracket": cloned.bracket_json,
             "entries": [],
         },
+    }
+
+
+# ------------------------------------------------------------------
+# 23. Arena v4.3: Shift Cash Drawer Variance & Payment Breakdown
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/shift/summary")
+async def get_shift_cash_summary(session: SessionDep) -> dict[str, Any]:
+    """Compute active shift payment-method totals & expected physical cash drawer."""
+    shift = await session.scalar(
+        select(CashierShift).where(CashierShift.is_active == True).limit(1)  # noqa: E712
+    )
+    opened_at = shift.opened_at if shift and shift.opened_at else None
+    cutoff = None
+    if opened_at is not None:
+        ref = opened_at if opened_at.tzinfo is not None else opened_at.replace(tzinfo=UTC)
+        cutoff = ref - timedelta(seconds=60)
+
+    txs = (await session.scalars(select(Transaction))).all()
+    cash_kzt = 0
+    kaspi_kzt = 0
+    card_kzt = 0
+    bonus_kzt = 0
+    refunds_kzt = 0
+
+    for tx in txs:
+        if cutoff is not None and tx.created_at is not None:
+            ts = (
+                tx.created_at
+                if tx.created_at.tzinfo is not None
+                else tx.created_at.replace(tzinfo=UTC)
+            )
+            if ts < cutoff:
+                continue
+
+        amt = int(tx.amount_kzt or 0)
+        ttype = str(tx.type or "").upper()
+        desc = str(tx.description or "").upper()
+
+        if ttype == "REFUND":
+            refunds_kzt += abs(amt)
+        elif ttype in ("PROMO", "CASHBACK", "COMPENSATION") or (
+            ttype == "DEPOSIT" and "BONUS" in desc
+        ):
+            if amt > 0:
+                bonus_kzt += amt
+        elif ttype == "DEPOSIT" and amt > 0:
+            if "KASPI" in desc:
+                kaspi_kzt += amt
+            elif "CARD" in desc:
+                card_kzt += amt
+            else:
+                cash_kzt += amt
+
+    expected_drawer = max(0, cash_kzt - refunds_kzt)
+    net_rev = int(shift.total_revenue_kzt or 0) if shift else 0
+    return {
+        "version": "4.3.0",
+        "shift_id": str(shift.id) if shift else None,
+        "cashier_name": shift.cashier_name if shift else "Admin Cashier",
+        "cash_kzt": cash_kzt,
+        "kaspi_kzt": kaspi_kzt,
+        "card_kzt": card_kzt,
+        "bonus_kzt": bonus_kzt,
+        "refunds_kzt": refunds_kzt,
+        "expected_drawer_cash_kzt": expected_drawer,
+        "net_revenue_kzt": net_rev,
     }

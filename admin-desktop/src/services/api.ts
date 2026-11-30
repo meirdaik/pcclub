@@ -1233,6 +1233,29 @@ class AdminApiClient {
       return { ok: false, detail: 'Network error cloning tournament' };
     }
   }
+
+  async fetchShiftSummary(): Promise<{
+    version: string;
+    shift_id: string | null;
+    cashier_name: string;
+    cash_kzt: number;
+    kaspi_kzt: number;
+    card_kzt: number;
+    bonus_kzt: number;
+    refunds_kzt: number;
+    expected_drawer_cash_kzt: number;
+    net_revenue_kzt: number;
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/shift/summary`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const api = new AdminApiClient();

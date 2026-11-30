@@ -10,6 +10,14 @@ interface ShiftModalProps {
 export default function ShiftModal({ onClose, onShiftUpdated }: ShiftModalProps) {
   const config = getAdminConfig();
   const [shiftData, setShiftData] = useState<any>(null);
+  const [shiftSummary, setShiftSummary] = useState<{
+    cash_kzt: number;
+    kaspi_kzt: number;
+    card_kzt: number;
+    refunds_kzt: number;
+    expected_drawer_cash_kzt: number;
+  } | null>(null);
+  const [countedCash, setCountedCash] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [notes, setNotes] = useState('');
   const [noteFeedback, setNoteFeedback] = useState<string | null>(null);
@@ -19,8 +27,15 @@ export default function ShiftModal({ onClose, onShiftUpdated }: ShiftModalProps)
   const loadShift = async () => {
     setIsLoading(true);
     try {
-      const data = await api.fetchShiftCurrent();
+      const [data, sum] = await Promise.all([
+        api.fetchShiftCurrent(),
+        api.fetchShiftSummary(),
+      ]);
       setShiftData(data);
+      setShiftSummary(sum);
+      if (sum && countedCash === '') {
+        setCountedCash(String(sum.expected_drawer_cash_kzt));
+      }
     } catch (err) {
       console.warn('Could not load shift:', err);
     } finally {
@@ -205,6 +220,54 @@ export default function ShiftModal({ onClose, onShiftUpdated }: ShiftModalProps)
                     Includes: Hourly Gaming + Packs + Bar Snacks
                   </div>
                 </div>
+
+                {shiftSummary && (
+                  <div style={{
+                    marginTop: '14px',
+                    padding: '14px 16px',
+                    borderRadius: '12px',
+                    backgroundColor: 'rgba(7,9,19,0.6)',
+                    border: '1px solid rgba(0,240,255,0.25)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 800, color: '#00f0ff', letterSpacing: '0.8px' }}>
+                        💵 CASH DRAWER VARIANCE (v4.3)
+                      </span>
+                      <span style={{ fontSize: '11px', color: '#cbd5e1' }}>
+                        Expected Cash: <strong style={{ color: '#00ff88' }}>{shiftSummary.expected_drawer_cash_kzt.toLocaleString()} ₸</strong>
+                      </span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', fontSize: '11px' }}>
+                      <div><span style={{ color: '#94a3b8' }}>Cash:</span> <b style={{ color: '#00ff88' }}>{shiftSummary.cash_kzt.toLocaleString()}₸</b></div>
+                      <div><span style={{ color: '#94a3b8' }}>Kaspi:</span> <b style={{ color: '#00f0ff' }}>{shiftSummary.kaspi_kzt.toLocaleString()}₸</b></div>
+                      <div><span style={{ color: '#94a3b8' }}>Card:</span> <b style={{ color: '#e2e8f0' }}>{shiftSummary.card_kzt.toLocaleString()}₸</b></div>
+                      <div><span style={{ color: '#94a3b8' }}>Refunds:</span> <b style={{ color: '#fbbf24' }}>-{shiftSummary.refunds_kzt.toLocaleString()}₸</b></div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{ fontSize: '11px', color: '#94a3b8', whiteSpace: 'nowrap' }}>Counted Drawer (₸):</span>
+                      <input
+                        type="number"
+                        className="cyber-input"
+                        value={countedCash}
+                        onChange={(e) => setCountedCash(e.target.value)}
+                        style={{ width: '130px', padding: '6px 10px', fontSize: '12px' }}
+                      />
+                      {(() => {
+                        const diff = (Number(countedCash) || 0) - shiftSummary.expected_drawer_cash_kzt;
+                        const label = diff === 0 ? '✓ BALANCED (0 ₸)' : diff > 0 ? `+${diff.toLocaleString()} ₸ OVER` : `${diff.toLocaleString()} ₸ SHORT`;
+                        const color = diff === 0 ? '#00ff88' : diff > 0 ? '#00f0ff' : '#ff4d88';
+                        return (
+                          <span className="font-orbitron" style={{ marginLeft: 'auto', fontSize: '11px', fontWeight: 900, color }}>
+                            {label}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                )}
 
                 {/* Closure Form */}
                 <div style={{ marginTop: '20px' }}>
