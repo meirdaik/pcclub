@@ -1278,7 +1278,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "4.1.0",
+        "version": "4.2.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -3086,4 +3086,59 @@ async def get_bar_sales_breakdown(session: SessionDep) -> dict[str, Any]:
         "total_revenue_kzt": total_revenue,
         "categories": categories,
         "top_items": top_items,
+    }
+
+
+# ------------------------------------------------------------------
+# 22. Arena v4.2: Tournament Quick-Clone & Rematch Generator
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.post("/tournaments/{tournament_id}/clone")
+async def clone_tournament(tournament_id: str, session: SessionDep) -> dict[str, Any]:
+    """Duplicate an existing club tournament as a fresh Rematch cup ready for sign-ups."""
+    try:
+        orig = await session.get(Tournament, uuid.UUID(tournament_id))
+    except Exception:
+        orig = None
+    if not orig:
+        raise HTTPException(status_code=404, detail="Tournament not found.")
+
+    rematch_name = f"{orig.name} (Rematch)"[:140]
+    cloned = Tournament(
+        name=rematch_name,
+        game=orig.game,
+        format=orig.format,
+        entry_fee_kzt=orig.entry_fee_kzt,
+        prize_pool_kzt=orig.prize_pool_kzt,
+        max_teams=orig.max_teams,
+        status="REGISTRATION",
+        champion=None,
+        bracket_json=[],
+    )
+    session.add(cloned)
+    await record_audit(
+        session,
+        "TOURNAMENT_CLONED",
+        rematch_name,
+        f"Cloned from {orig.name} ({orig.game}, {orig.format})",
+    )
+    await session.commit()
+    await session.refresh(cloned)
+    return {
+        "ok": True,
+        "version": "4.2.0",
+        "tournament": {
+            "id": str(cloned.id),
+            "name": cloned.name,
+            "game": cloned.game,
+            "format": cloned.format,
+            "entry_fee_kzt": cloned.entry_fee_kzt,
+            "prize_pool_kzt": cloned.prize_pool_kzt,
+            "max_teams": cloned.max_teams,
+            "status": cloned.status,
+            "champion": cloned.champion,
+            "bracket": cloned.bracket_json,
+            "entries": [],
+        },
     }

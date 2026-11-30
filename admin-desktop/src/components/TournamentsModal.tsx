@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Trophy, Plus, Play, Trash2, UserPlus, Crown, X } from 'lucide-react';
+import { Trophy, Plus, Play, Trash2, UserPlus, Crown, X, Copy } from 'lucide-react';
 import { api } from '../services/api';
 import { TournamentItem } from '../types';
 
@@ -101,6 +101,17 @@ export default function TournamentsModal({ onClose, onNotify }: TournamentsModal
     if (await api.deleteTournament(t.id)) {
       onNotify('info', `Deleted "${t.name}"`);
       loadAll();
+    }
+  };
+
+  const handleClone = async (t: TournamentItem) => {
+    const res = await api.cloneTournament(t.id);
+    if (res.ok && res.tournament) {
+      onNotify('success', `Cloned "${res.tournament.name}"!`);
+      await loadAll();
+      setSelectedId(res.tournament.id);
+    } else {
+      onNotify('error', res.detail || 'Could not clone tournament');
     }
   };
 
@@ -249,6 +260,14 @@ export default function TournamentsModal({ onClose, onNotify }: TournamentsModal
                           <Play size={13} /> START BRACKET
                         </button>
                       )}
+                      <button
+                        onClick={() => handleClone(selected)}
+                        className="cyber-button secondary"
+                        style={{ padding: '8px 11px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                        title="Clone Rematch Tournament"
+                      >
+                        <Copy size={13} /> CLONE
+                      </button>
                       <button onClick={() => handleDelete(selected)} className="cyber-button danger" style={{ padding: '8px' }} title="Delete tournament">
                         <Trash2 size={14} />
                       </button>

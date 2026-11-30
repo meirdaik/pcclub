@@ -721,8 +721,17 @@ async def run_e2e() -> None:
     b_rev = bar_brk.get("total_revenue_kzt")
     print(f" -> [PASS] Bar sales breakdown (revenue={b_rev} KZT) verified.")
 
+    # 38. Arena v4.2: Tournament Quick-Clone
+    print("\n[Step 38] Testing Tournament Quick-Clone v4.2...")
+    cups = http_get("/api/tournaments")
+    assert isinstance(cups, list) and len(cups) >= 1
+    cloned = http_post(f"/api/admin/tournaments/{cups[0]['id']}/clone")
+    assert cloned.get("ok") is True and "(Rematch)" in cloned["tournament"]["name"]
+    http_request("DELETE", f"/api/admin/tournaments/{cloned['tournament']['id']}")
+    print(" -> [PASS] Tournament quick-clone & cleanup verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 37 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 38 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

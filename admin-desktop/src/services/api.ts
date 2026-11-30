@@ -1214,6 +1214,25 @@ class AdminApiClient {
       return null;
     }
   }
+
+  async cloneTournament(
+    tournamentId: string,
+  ): Promise<{ ok: boolean; tournament?: any; detail?: string }> {
+    try {
+      const res = await fetch(
+        `${this.baseUrl}/api/admin/tournaments/${encodeURIComponent(tournamentId)}/clone`,
+        {
+          method: 'POST',
+          headers: this.authHeaders(),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.tournament) return { ok: true, tournament: data.tournament };
+      return { ok: false, detail: data?.detail || 'Clone failed' };
+    } catch {
+      return { ok: false, detail: 'Network error cloning tournament' };
+    }
+  }
 }
 
 export const api = new AdminApiClient();

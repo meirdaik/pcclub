@@ -1,11 +1,12 @@
-# PC Club — Esports Arena OS v4.1
+# PC Club — Esports Arena OS v4.2
 
 A complete, production-hardened management suite for modern gaming clubs and cyber arenas (built for Kazakhstan & CIS club operations): **FastAPI Backend**, **Windows Kiosk Gaming Shell**, **Cashier & Admin Command Console**, **Lobby Spectator TV Display**, and **React Native / Expo Mobile Client**.
 
 ---
 
-## What's New in Arena OS v4.1 (plus v2.5–v4.0)
+## What's New in Arena OS v4.2 (plus v2.5–v4.1)
 
+- **Tournament Quick-Clone & Rematch Generator (`POST /api/admin/tournaments/{id}/clone` + `TournamentsModal`)**: Organizers duplicate any finished or active cup into a fresh `(Rematch)` tournament with one click while resetting registration and brackets.
 - **Bar POS Category Sales Breakdown (`GET /api/admin/bar/sales-breakdown` + `InventoryModal`)**: Real-time revenue, unit counts, and `%` sales share broken down across Bar POS categories (`Combos`, `Drinks`, `Hot Meals`, `Snacks`).
 - **Compliance Audit Report Export & Player Cyber Rank Card (`GET /api/admin/security/compliance-report`, `GET /api/players/{username}/rank-card`)**: Operators export structured JSON security/curfew/fleet compliance audits directly from `AnalyticsModal`, while players unlock dynamic Cyber Rank badges (`Rookie` → `Grandmaster`) and progression bars in Kiosk `TournamentsTab`.
 - **Daily Arena Revenue Goal Tracker & Fleet Readiness Index (`/api/admin/daily-goal`, `/api/admin/maintenance/readiness`, `AnalyticsModal`)**: Real-time daily revenue/session goal progress with live Cashier goal editing alongside a 0–100 Fleet Readiness Index factoring in maintenance stations and high-priority fault tickets.
@@ -109,12 +110,12 @@ npm run dist:portable
 ## Automated Verification & Test Suites
 
 ```powershell
-# 1. Backend unit + security tests (215 tests) & Ruff linter
+# 1. Backend unit + security tests (216 tests) & Ruff linter
 cd backend
 .\.venv\Scripts\python.exe -m pytest tests/unit -q
-.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py app/models/__init__.py app/main.py tests/unit/test_arena_v2.py tests/unit/test_arena_v25.py tests/unit/test_arena_v26.py tests/unit/test_arena_v27.py tests/unit/test_arena_v29.py tests/unit/test_arena_v30.py tests/unit/test_arena_v31.py tests/unit/test_arena_v33.py tests/unit/test_arena_v34.py tests/unit/test_arena_v35.py tests/unit/test_arena_v36.py tests/unit/test_arena_v37.py tests/unit/test_arena_v38.py tests/unit/test_arena_v39.py tests/unit/test_arena_v40.py tests/unit/test_arena_v41.py tests/unit/test_security_hardening.py scripts/test_e2e.py
+.\.venv\Scripts\ruff.exe check app/core/security_middleware.py app/domain/loyalty.py app/api/v1/arena_v2.py app/models/kiosk.py app/models/__init__.py app/main.py tests/unit/test_arena_v2.py tests/unit/test_arena_v25.py tests/unit/test_arena_v26.py tests/unit/test_arena_v27.py tests/unit/test_arena_v29.py tests/unit/test_arena_v30.py tests/unit/test_arena_v31.py tests/unit/test_arena_v33.py tests/unit/test_arena_v34.py tests/unit/test_arena_v35.py tests/unit/test_arena_v36.py tests/unit/test_arena_v37.py tests/unit/test_arena_v38.py tests/unit/test_arena_v39.py tests/unit/test_arena_v40.py tests/unit/test_arena_v41.py tests/unit/test_arena_v42.py tests/unit/test_security_hardening.py scripts/test_e2e.py
 
-# 2. Live WebSocket + REST End-to-End Suite (37 steps; requires uvicorn running on :8000)
+# 2. Live WebSocket + REST End-to-End Suite (38 steps; requires uvicorn running on :8000)
 .\.venv\Scripts\python.exe scripts/test_e2e.py
 
 # 3. Mobile domain tests (29 tests)
