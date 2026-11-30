@@ -1169,6 +1169,28 @@ class AdminApiClient {
       return null;
     }
   }
+
+  async downloadComplianceReport(): Promise<boolean> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/security/compliance-report`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `arena-compliance-report-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }
 
 export const api = new AdminApiClient();

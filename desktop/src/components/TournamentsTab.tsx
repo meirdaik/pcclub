@@ -39,6 +39,15 @@ export default function TournamentsTab({ serverUrl, username, pcLabel = 'PC Stat
   const [lfgPosts, setLfgPosts] = useState<SquadPostItem[]>([]);
   const [playHistory, setPlayHistory] = useState<PlayerHistoryRow[]>([]);
   const [totalPlayedSessions, setTotalPlayedSessions] = useState(0);
+  const [rankCard, setRankCard] = useState<{
+    rank_title: string;
+    next_rank: string | null;
+    progress_pct: number;
+    lifetime_spend_kzt: number;
+    favorite_game: string;
+    loyalty_tier: string;
+    cashback_pct: number;
+  } | null>(null);
   const [lfgGame, setLfgGame] = useState('Counter-Strike 2');
   const [lfgSlots, setLfgSlots] = useState(5);
   const [lfgNote, setLfgNote] = useState('Chill Premier / Faceit Queue');
@@ -52,11 +61,12 @@ export default function TournamentsTab({ serverUrl, username, pcLabel = 'PC Stat
   const loadTournaments = useCallback(async () => {
     setLoading(true);
     try {
-      const [cupRes, hofRes, lfgRes, histRes] = await Promise.all([
+      const [cupRes, hofRes, lfgRes, histRes, rankRes] = await Promise.all([
         fetch(`${serverUrl}/api/tournaments`),
         fetch(`${serverUrl}/api/leaderboard`),
         fetch(`${serverUrl}/api/lfg`),
         fetch(`${serverUrl}/api/players/${encodeURIComponent(username)}/history`),
+        fetch(`${serverUrl}/api/players/${encodeURIComponent(username)}/rank-card`),
       ]);
       if (cupRes.ok) {
         const list: TournamentItem[] = await cupRes.json();
@@ -75,6 +85,9 @@ export default function TournamentsTab({ serverUrl, username, pcLabel = 'PC Stat
         const hData = await histRes.json();
         setPlayHistory(Array.isArray(hData?.sessions) ? hData.sessions : []);
         setTotalPlayedSessions(Number(hData?.total_sessions || 0));
+      }
+      if (rankRes.ok) {
+        setRankCard(await rankRes.json());
       }
     } catch {
       // ignore offline error
@@ -245,6 +258,32 @@ export default function TournamentsTab({ serverUrl, username, pcLabel = 'PC Stat
               Total Sessions: {totalPlayedSessions}
             </span>
           </div>
+          {rankCard && (
+            <div
+              style={{
+                padding: '14px 16px',
+                borderRadius: '10px',
+                background: 'linear-gradient(90deg, rgba(0,240,255,0.12), rgba(168,85,247,0.14))',
+                border: '1px solid rgba(0,240,255,0.35)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <span style={{ fontFamily: 'var(--font-cyber)', fontSize: '13px', fontWeight: 900, color: '#00f0ff' }}>
+                  ⚡ CYBER RANK: {rankCard.rank_title.toUpperCase()} ({rankCard.loyalty_tier} +{rankCard.cashback_pct}%)
+                </span>
+                <span style={{ fontSize: '12px', color: '#e2e8f0' }}>
+                  Main Game: <strong style={{ color: '#00ff88' }}>{rankCard.favorite_game}</strong> •{' '}
+                  {rankCard.next_rank ? `Next: ${rankCard.next_rank} (${rankCard.progress_pct}%)` : 'MAX RANK (100%)'}
+                </span>
+              </div>
+              <div style={{ height: '6px', backgroundColor: '#050712', borderRadius: '4px', overflow: 'hidden' }}>
+                <div style={{ width: `${rankCard.progress_pct}%`, height: '100%', background: 'linear-gradient(90deg, #00f0ff, #00ff88)' }} />
+              </div>
+            </div>
+          )}
           {playHistory.length === 0 ? (
             <div style={styles.emptyMsg}>No previous PC sessions recorded yet for @{username}.</div>
           ) : (

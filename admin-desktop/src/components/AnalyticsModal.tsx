@@ -644,6 +644,20 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
                   >
                     ⚡ Wake Offline
                   </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await api.downloadComplianceReport();
+                      onNotify?.(
+                        ok ? 'success' : 'error',
+                        ok ? 'Exported Arena v4.0 Compliance JSON report!' : 'Failed to export compliance report.',
+                      );
+                    }}
+                    className="cyber-button secondary"
+                    style={{ padding: '6px 10px', fontSize: '11px', color: '#00ff88', borderColor: 'rgba(0,255,136,0.4)' }}
+                  >
+                    📥 EXPORT COMPLIANCE JSON
+                  </button>
                 </div>
               </div>
 

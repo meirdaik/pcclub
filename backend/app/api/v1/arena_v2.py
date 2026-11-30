@@ -1278,7 +1278,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "3.9.0",
+        "version": "4.0.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2891,4 +2891,124 @@ async def get_fleet_readiness(session: SessionDep) -> dict[str, Any]:
         "maintenance_pcs": maintenance_pcs,
         "open_tickets": open_tickets,
         "high_priority_tickets": high_prio,
+    }
+
+
+# ------------------------------------------------------------------
+# 20. Arena v4.0: Compliance Audit Report & Player Cyber Rank Card
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/security/compliance-report")
+async def get_security_compliance_report(
+    session: SessionDep,
+    settings: SettingsDep,
+) -> dict[str, Any]:
+    """Generate a structured compliance & security audit report for operators."""
+    now = datetime.now(UTC)
+    cutoff_24h = now - timedelta(hours=24)
+    logs = (await session.scalars(select(AuditLog))).all()
+    action_counts: dict[str, int] = {}
+    events_24h = 0
+    for lg in logs:
+        ts = lg.created_at
+        if ts is not None:
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=UTC)
+            if ts >= cutoff_24h:
+                events_24h += 1
+                action_counts[lg.action] = action_counts.get(lg.action, 0) + 1
+
+    club_tz = ZoneInfo(DEFAULT_TIMEZONE)
+    local_now = datetime.now(club_tz)
+    curfew_active = local_now.hour >= 22 or local_now.hour < 6
+    readiness = await get_fleet_readiness(session)
+    uptime_s = max(0, int((now - _BOOT_TIME).total_seconds()))
+
+    return {
+        "version": "4.0.0",
+        "generated_at": now.isoformat(),
+        "uptime_seconds": uptime_s,
+        "security_posture": {
+            "environment": settings.environment,
+            "security_headers": True,
+            "rate_limiter": settings.environment != "test",
+            "admin_token_enforced": bool(settings.admin_api_key),
+            "ws_strict_token": settings.environment == "prod",
+        },
+        "curfew_compliance": {
+            "timezone": DEFAULT_TIMEZONE,
+            "club_local_time": local_now.strftime("%H:%M:%S"),
+            "curfew_window": "22:00-06:00",
+            "curfew_active": curfew_active,
+        },
+        "audit_summary_24h": {
+            "total_all_time": len(logs),
+            "events_last_24h": events_24h,
+            "by_action": action_counts,
+        },
+        "fleet_readiness": readiness,
+    }
+
+
+@public_v2_router.get("/players/{username}/rank-card")
+async def get_player_rank_card(username: str, session: SessionDep) -> dict[str, Any]:
+    """Return player progression rank badge, next milestone %, and favorite arena game."""
+    clean = username.strip()
+    user = await session.scalar(
+        select(User).where(or_(User.username == clean, User.phone == clean)).limit(1)
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail=f"Player '{clean}' not found.")
+
+    spend = await get_user_lifetime_spend(session, user.id)
+    tier = compute_loyalty_tier(spend)
+    sess_rows = (
+        await session.scalars(select(GamingSession).where(GamingSession.user_id == user.id))
+    ).all()
+    total_sessions = len(sess_rows)
+    game_counts: dict[str, int] = {}
+    for gs in sess_rows:
+        g = gs.active_game or "SENET Arena"
+        game_counts[g] = game_counts.get(g, 0) + 1
+    favorite_game = max(game_counts, key=lambda k: game_counts[k]) if game_counts else "CS2"
+
+    ranks = [
+        (0, "Rookie"),
+        (5000, "Cyber Knight"),
+        (25000, "Neon Striker"),
+        (75000, "Arena Legend"),
+        (150000, "Grandmaster"),
+    ]
+    rank_title = "Rookie"
+    next_rank: str | None = "Cyber Knight"
+    prev_floor = 0
+    next_ceil = 5000
+    for idx, (threshold, title) in enumerate(ranks):
+        if spend >= threshold:
+            rank_title = title
+            prev_floor = threshold
+            if idx + 1 < len(ranks):
+                next_ceil, next_rank = ranks[idx + 1]
+            else:
+                next_rank = None
+                next_ceil = threshold
+
+    if next_rank is None or next_ceil <= prev_floor:
+        progress_pct = 100
+    else:
+        span = next_ceil - prev_floor
+        progress_pct = min(100, max(0, round(((spend - prev_floor) / span) * 100)))
+
+    return {
+        "version": "4.0.0",
+        "username": user.username,
+        "rank_title": rank_title,
+        "next_rank": next_rank,
+        "progress_pct": progress_pct,
+        "total_sessions": total_sessions,
+        "lifetime_spend_kzt": spend,
+        "favorite_game": favorite_game,
+        "loyalty_tier": tier.tier,
+        "cashback_pct": tier.cashback_pct,
     }

@@ -703,8 +703,18 @@ async def run_e2e() -> None:
     score = rd.get("readiness_score_pct")
     print(f" -> [PASS] Daily Goal & Fleet Readiness ({score}%) verified.")
 
+    # 36. Arena v4.0: Security Compliance Report & Player Cyber Rank Card
+    print("\n[Step 36] Testing Compliance Report & Cyber Rank Card v4.0...")
+    comp_rep = http_get("/api/admin/security/compliance-report")
+    assert isinstance(comp_rep, dict) and comp_rep.get("version") == "4.0.0"
+    assert "audit_summary_24h" in comp_rep
+    rc = http_get("/api/players/player1/rank-card")
+    assert isinstance(rc, dict) and rc.get("version") == "4.0.0"
+    r_title = rc.get("rank_title")
+    print(f" -> [PASS] Compliance Report & Cyber Rank ({r_title}) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 35 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 36 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 
