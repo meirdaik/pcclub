@@ -8,15 +8,28 @@ interface BroadcastModalProps {
 }
 
 export default function BroadcastModal({ pcs, onClose }: BroadcastModalProps) {
-  const [mode, setMode] = useState<'popup' | 'bonus'>('popup');
+  const [mode, setMode] = useState<'popup' | 'bonus' | 'tv'>('popup');
   const [target, setTarget] = useState<string>('ALL');
   const [title, setTitle] = useState<string>('🚨 CLUB ANNOUNCEMENT');
   const [message, setMessage] = useState<string>('');
   const [bonusZone, setBonusZone] = useState<'ALL' | 'Standard' | 'VIP'>('ALL');
   const [bonusMinutes, setBonusMinutes] = useState<number>(15);
   const [bonusReason, setBonusReason] = useState<string>('Arena Bonus Time Compensation');
+  const [tvActive, setTvActive] = useState<boolean>(false);
+  const [tvMessage, setTvMessage] = useState<string>('');
+  const [tvAccent, setTvAccent] = useState<'cyan' | 'gold' | 'crimson'>('cyan');
   const [isSending, setIsSending] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    api.fetchTvBanner().then((bn) => {
+      if (bn) {
+        setTvActive(bn.active);
+        setTvMessage(bn.message || '');
+        setTvAccent(bn.accent || 'cyan');
+      }
+    }).catch(() => {});
+  }, []);
 
   const presets = [
     { title: '🏆 TOURNAMENT STARTING', text: 'CS2 5v5 Tournament starting in 15 minutes! Players please prepare.' },
@@ -72,20 +85,43 @@ export default function BroadcastModal({ pcs, onClose }: BroadcastModalProps) {
     }
   };
 
+  const handleSaveTvBanner = async (enable: boolean) => {
+    setIsSending(true);
+    setFeedback(enable ? 'Publishing live marquee banner to Lobby TV...' : 'Clearing Lobby TV banner...');
+    const res = await api.updateTvBanner({
+      active: enable,
+      message: tvMessage.trim(),
+      accent: tvAccent,
+    });
+    setIsSending(false);
+    if (res.ok) {
+      setTvActive(Boolean(res.active));
+      setFeedback(res.active ? '📺 Lobby /tv display banner is LIVE!' : 'Lobby TV banner cleared.');
+    } else {
+      setFeedback(res.detail || 'Could not update Lobby TV banner.');
+    }
+  };
+
   return (
     <div style={styles.overlay} onClick={onClose}>
       <div style={styles.modal} onClick={(e) => e.stopPropagation()}>
         <div style={styles.header}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span style={{ fontSize: '24px' }}>{mode === 'popup' ? '📢' : '🎁'}</span>
+            <span style={{ fontSize: '24px' }}>{mode === 'popup' ? '📢' : mode === 'bonus' ? '🎁' : '📺'}</span>
             <div>
               <h2 style={{ margin: 0, fontSize: '18px', color: '#00f0ff' }} className="font-orbitron">
-                {mode === 'popup' ? 'BROADCAST ON-SCREEN POPUP' : 'ZONE BONUS TIME GIFT'}
+                {mode === 'popup'
+                  ? 'BROADCAST ON-SCREEN POPUP'
+                  : mode === 'bonus'
+                    ? 'ZONE BONUS TIME GIFT'
+                    : 'LOBBY TV MARQUEE BANNER (65" DISPLAY)'}
               </h2>
               <span style={{ fontSize: '12px', color: '#94a3b8' }}>
                 {mode === 'popup'
                   ? 'Instant visual announcement across gaming stations'
-                  : 'Grant free compensation minutes across active sessions'}
+                  : mode === 'bonus'
+                    ? 'Grant free compensation minutes across active sessions'
+                    : 'Control live announcement banner & accent theme on /tv'}
               </span>
             </div>
           </div>
@@ -126,6 +162,22 @@ export default function BroadcastModal({ pcs, onClose }: BroadcastModalProps) {
           >
             🎁 ZONE BONUS TIME
           </button>
+          <button
+            type="button"
+            onClick={() => { setMode('tv'); setFeedback(null); }}
+            style={{
+              padding: '8px 14px',
+              background: 'none',
+              border: 'none',
+              borderBottom: `2px solid ${mode === 'tv' ? '#fbbf24' : 'transparent'}`,
+              color: mode === 'tv' ? '#fbbf24' : '#94a3b8',
+              fontSize: '11px',
+              fontWeight: 900,
+              cursor: 'pointer',
+            }}
+          >
+            📺 LOBBY TV BANNER
+          </button>
         </div>
 
         <div style={styles.body}>
@@ -135,7 +187,63 @@ export default function BroadcastModal({ pcs, onClose }: BroadcastModalProps) {
             </div>
           )}
 
-          {mode === 'bonus' ? (
+          {mode === 'tv' ? (
+            <div>
+              <div style={{ marginBottom: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={styles.label}>LOBBY TV STATUS (/tv)</span>
+                <span style={{ fontSize: '11px', fontWeight: 900, color: tvActive ? '#00ff88' : '#94a3b8' }}>
+                  {tvActive ? '● LIVE ON 65" TV' : '○ IDLE (SHOWS HAPPY HOUR / PROMOS)'}
+                </span>
+              </div>
+              <div style={{ marginBottom: '14px' }}>
+                <label style={styles.label}>BANNER ACCENT THEME</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginTop: '6px' }}>
+                  {(['cyan', 'gold', 'crimson'] as const).map((acc) => (
+                    <button
+                      key={acc}
+                      type="button"
+                      onClick={() => setTvAccent(acc)}
+                      className={`cyber-button ${tvAccent === acc ? '' : 'secondary'}`}
+                      style={{ padding: '9px', fontSize: '11px', textTransform: 'uppercase' }}
+                    >
+                      {acc}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={{ marginBottom: '18px' }}>
+                <label style={styles.label}>SPECTATOR MARQUEE MESSAGE</label>
+                <input
+                  type="text"
+                  className="cyber-input"
+                  value={tvMessage}
+                  onChange={(e) => setTvMessage(e.target.value)}
+                  placeholder="e.g. CS2 5v5 Quarterfinals Starting on VIP 9-12!"
+                  style={{ width: '100%', boxSizing: 'border-box', marginTop: '6px' }}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button
+                  type="button"
+                  disabled={isSending || !tvMessage.trim()}
+                  onClick={() => handleSaveTvBanner(true)}
+                  className="cyber-button"
+                  style={{ flex: 1, padding: '12px', fontSize: '12px', fontWeight: 900 }}
+                >
+                  📺 PUBLISH TO /tv
+                </button>
+                <button
+                  type="button"
+                  disabled={isSending}
+                  onClick={() => handleSaveTvBanner(false)}
+                  className="cyber-button danger"
+                  style={{ padding: '12px 16px', fontSize: '12px' }}
+                >
+                  CLEAR
+                </button>
+              </div>
+            </div>
+          ) : mode === 'bonus' ? (
             <div>
               <div style={{ marginBottom: '16px' }}>
                 <label style={styles.label}>TARGET ARENA ZONE</label>

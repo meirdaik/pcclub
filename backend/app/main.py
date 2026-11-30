@@ -74,7 +74,7 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title="PC Club Arena OS API", version="3.7.0", lifespan=_lifespan)
+    app = FastAPI(title="PC Club Arena OS API", version="3.8.0", lifespan=_lifespan)
     register_error_handlers(app)
 
     # Register security middlewares BEFORE CORS so CORS headers still attach to 401/429 responses
@@ -447,10 +447,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             <div class="brand">🛡️ CYBER ARENA CLUB — LIVE SPECTATOR BOARD</div>
             <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
                 Instant Kaspi QR Top-Up • Loyalty Cashback up to 15% • LAN {lan_ip}:8000
+                • <span id="tv-squad-pill" style="color:#00ff88;font-weight:700;">0 Open LFG</span>
             </div>
         </div>
         <div class="clock" id="tv-clock">--:--:--</div>
     </div>
+
+    <div id="tv-banner-strip"
+         style="display:none;padding:12px 20px;border-radius:12px;
+                font-weight:900;font-size:16px;text-align:center;letter-spacing:0.6px;"></div>
 
     <div class="kpi-row">
         <div class="kpi">
@@ -483,8 +488,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     </div>
 
     <div class="marquee">
-        <span>🎟️ PROMO CODES LIVE ON KIOSK: WELCOME500 (+500₸) • FREE30MIN (+30m)</span>
-        <span style="color:#00f0ff;">ARENA OS v2.5 REAL-TIME TELEMETRY</span>
+        <span id="tv-footer-promo">
+            🎟️ PROMO CODES LIVE ON KIOSK: WELCOME500 (+500₸) • FREE30MIN (+30m)
+        </span>
+        <span style="color:#00f0ff;">ARENA OS v3.8 REAL-TIME TELEMETRY</span>
     </div>
 
     <script>
@@ -506,6 +513,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     const freeEl = document.getElementById('kpi-free');
                     freeEl.textContent = board.free_pcs + ' / ' + board.total_pcs;
                     document.getElementById('kpi-busy').textContent = board.busy_pcs;
+                    const sqEl = document.getElementById('tv-squad-pill');
+                    if (sqEl) sqEl.textContent = (board.open_squads_count || 0) + ' Open LFG';
+                    const bn = document.getElementById('tv-banner-strip');
+                    const hasBn = Boolean(
+                        bn && board.tv_banner && board.tv_banner.active && board.tv_banner.message
+                    );
+                    if (hasBn) {{
+                        const acc = board.tv_banner.accent === 'crimson'
+                            ? '#ff0055'
+                            : (board.tv_banner.accent === 'gold' ? '#fbbf24' : '#00f0ff');
+                        bn.style.display = 'block';
+                        bn.style.border = '1px solid ' + acc;
+                        bn.style.color = acc;
+                        bn.style.background = 'rgba(13, 18, 38, 0.92)';
+                        bn.textContent = '📢 ' + board.tv_banner.message;
+                    }} else if (bn && board.happy_hour && board.happy_hour.active) {{
+                        bn.style.display = 'block';
+                        bn.style.border = '1px solid #00ff88';
+                        bn.style.color = '#00ff88';
+                        bn.style.background = 'rgba(0, 255, 136, 0.12)';
+                        bn.textContent = '⚡ HAPPY HOUR LIVE: -'
+                            + board.happy_hour.discount_pct
+                            + '% (' + board.happy_hour.label + ')';
+                    }} else if (bn) {{
+                        bn.style.display = 'none';
+                    }}
                     const grid = document.getElementById('station-grid');
                     grid.innerHTML = board.stations.map(s => {{
                         const cls = s.status === 'BUSY' || s.status === 'PAUSED'
@@ -576,7 +609,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "server_url": f"http://{lan_ip}:8000",
             "ws_url": f"ws://{lan_ip}:8000",
             "local_url": "http://127.0.0.1:8000",
-            "version": "3.7.0",
+            "version": "3.8.0",
         }
 
     return app

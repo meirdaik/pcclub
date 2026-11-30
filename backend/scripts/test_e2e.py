@@ -679,8 +679,20 @@ async def run_e2e() -> None:
         assert gift.get("ok") is True
     print(" -> [PASS] P2P gift transfer & cashier wallet adjustment verified.")
 
+    # 34. Arena v3.8: Lobby TV v2 Interactive Broadcast & Live Banner
+    print("\n[Step 34] Testing Lobby TV v2 Interactive Broadcast Banner v3.8...")
+    bn_on = http_post(
+        "/api/admin/tv-banner",
+        {"active": True, "message": "E2E Arena Finals Tonight", "accent": "gold"},
+    )
+    assert bn_on.get("active") is True
+    board_v2 = http_get("/api/arena/live-board")
+    assert board_v2.get("tv_banner", {}).get("active") is True
+    http_post("/api/admin/tv-banner", {"active": False, "message": "", "accent": "cyan"})
+    print(" -> [PASS] Lobby TV v2 banner & live-board metadata verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 33 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 34 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

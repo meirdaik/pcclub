@@ -55,6 +55,12 @@ _HAPPY_HOUR_STATE: dict[str, Any] = {
     "label": "Cyber Flash Happy Hour",
     "updated_at": None,
 }
+_TV_BANNER_STATE: dict[str, Any] = {
+    "active": False,
+    "message": "",
+    "accent": "cyan",
+    "updated_at": None,
+}
 _BOOT_TIME = datetime.now(UTC)
 
 
@@ -1268,7 +1274,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "3.7.0",
+        "version": "3.8.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -1424,11 +1430,17 @@ async def get_public_live_board(
         )
 
     stations.sort(key=lambda s: int("".join(filter(str.isdigit, s["label"])) or 0))
+    open_squads_count = (
+        await session.scalar(select(func.count(SquadPost.id)).where(SquadPost.status == "OPEN"))
+    ) or 0
     return {
         "total_pcs": len(stations),
         "free_pcs": free_count,
         "busy_pcs": busy_count,
         "stations": stations,
+        "tv_banner": dict(_TV_BANNER_STATE),
+        "happy_hour": dict(_HAPPY_HOUR_STATE),
+        "open_squads_count": int(open_squads_count),
     }
 
 
@@ -2721,3 +2733,40 @@ async def admin_wallet_adjustment(
         "mode": body.mode,
         "detail": f"{tx_type} {delta:+,} ₸ applied to @{user.username}",
     }
+
+
+# ------------------------------------------------------------------
+# 18. Arena v3.8: Lobby TV v2 Interactive Marquee Banner Engine
+# ------------------------------------------------------------------
+
+
+class TvBannerRequest(BaseModel):
+    active: bool = True
+    message: str = Field(default="", max_length=220)
+    accent: str = Field(default="cyan", pattern="^(cyan|gold|crimson)$")
+
+
+@public_v2_router.get("/arena/tv-banner")
+async def get_tv_banner() -> dict[str, Any]:
+    """Return current Lobby /tv spectator banner configuration."""
+    return {"version": "3.8.0", **_TV_BANNER_STATE}
+
+
+@admin_v2_router.post("/tv-banner")
+async def update_tv_banner(
+    body: TvBannerRequest,
+    session: SessionDep,
+) -> dict[str, Any]:
+    """Set or clear the live Lobby 65-inch TV spectator announcement banner."""
+    _TV_BANNER_STATE["active"] = bool(body.active and body.message.strip())
+    _TV_BANNER_STATE["message"] = body.message.strip()
+    _TV_BANNER_STATE["accent"] = body.accent
+    _TV_BANNER_STATE["updated_at"] = datetime.now(UTC).isoformat()
+    await record_audit(
+        session,
+        "TV_BANNER_UPDATED",
+        "LOBBY_TV",
+        f"active={_TV_BANNER_STATE['active']} accent={body.accent} msg={body.message.strip()[:80]}",
+    )
+    await session.commit()
+    return {"ok": True, "version": "3.8.0", **_TV_BANNER_STATE}

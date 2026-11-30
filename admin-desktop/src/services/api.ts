@@ -1078,6 +1078,40 @@ class AdminApiClient {
       return { ok: false, detail: 'Network error adjusting wallet' };
     }
   }
+
+  async fetchTvBanner(): Promise<{
+    active: boolean;
+    message: string;
+    accent: 'cyan' | 'gold' | 'crimson';
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/arena/tv-banner`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async updateTvBanner(payload: {
+    active: boolean;
+    message: string;
+    accent: 'cyan' | 'gold' | 'crimson';
+  }): Promise<{ ok: boolean; active?: boolean; detail?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/tv-banner`, {
+        method: 'POST',
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, active: data?.active, detail: data?.detail };
+    } catch {
+      return { ok: false, detail: 'Failed to update Lobby TV banner' };
+    }
+  }
 }
 
 export const api = new AdminApiClient();
