@@ -61,6 +61,15 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
   const [topupNote, setTopupNote] = useState('');
   const [refundAmount, setRefundAmount] = useState('500');
   const [refundReason, setRefundReason] = useState('');
+  const [birthdays, setBirthdays] = useState<
+    Array<{
+      id: string;
+      username: string;
+      days_until: number;
+      is_today: boolean;
+      balance_kzt: number;
+    }>
+  >([]);
   const [submitting, setSubmitting] = useState(false);
 
   // Quick walk-in registration form
@@ -76,8 +85,12 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
 
   const loadUsers = useCallback(async (q?: string) => {
     setLoading(true);
-    const list = await api.fetchUsers(q);
+    const [list, bdays] = await Promise.all([
+      api.fetchUsers(q),
+      api.fetchUpcomingBirthdays(30),
+    ]);
     setUsers(list);
+    setBirthdays(bdays?.upcoming || []);
     setLoading(false);
     setSelected((prev) => {
       if (!prev) return list[0] || null;
@@ -226,7 +239,7 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
                 PLAYERS CRM & CASH DESK TOP-UP
               </h2>
               <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-                {users.length} accounts • Instant Cash / Kaspi / Card deposits synced live to PCs
+                {users.length} accounts • Instant Cash / Kaspi / Card deposits synced live to PCs • 🎂 {birthdays.length} upcoming bday(s)
               </span>
             </div>
           </div>
@@ -349,6 +362,53 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
             </button>
           </form>
         ) : (
+          <>
+            {birthdays.length > 0 && (
+              <div
+                style={{
+                  margin: '12px 20px 0 20px',
+                  padding: '9px 14px',
+                  borderRadius: '10px',
+                  backgroundColor: 'rgba(168,85,247,0.12)',
+                  border: '1px solid rgba(168,85,247,0.4)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                }}
+              >
+                <span style={{ fontSize: '12px', color: '#e9d5ff', fontWeight: 700 }}>
+                  🎂 UPCOMING BIRTHDAYS (v4.6): @{birthdays[0].username} (
+                  {birthdays[0].is_today ? 'TODAY!' : `in ${birthdays[0].days_until}d`})
+                  {birthdays.length > 1 ? ` +${birthdays.length - 1} more` : ''}
+                </span>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={async () => {
+                    const target = birthdays[0];
+                    setSubmitting(true);
+                    const res = await api.refundUser(
+                      target.id,
+                      1000,
+                      'COMPENSATION_CREDIT',
+                      'Happy Birthday Arena Gift!',
+                    );
+                    setSubmitting(false);
+                    if (res.ok) {
+                      onNotify('success', `🎂 Sent +1,000 ₸ birthday gift to @${target.username}!`);
+                      await loadUsers(search);
+                      onUpdated?.();
+                    }
+                  }}
+                  className="cyber-button"
+                  style={{ padding: '5px 11px', fontSize: '11px' }}
+                >
+                  🎁 +1,000 ₸ BDAY GIFT
+                </button>
+              </div>
+            )}
           <div style={styles.splitBody}>
             {/* Left List */}
             <div style={styles.leftPane}>
@@ -737,6 +797,7 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
               )}
             </div>
           </div>
+          </>
         )}
       </div>
     </div>

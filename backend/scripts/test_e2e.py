@@ -754,8 +754,15 @@ async def run_e2e() -> None:
     top_g = tg["games"][0]["game"] if tg["games"] else "N/A"
     print(f" -> [PASS] Top played games telemetry (top={top_g}) verified.")
 
+    # 42. Arena v4.6: Member Birthday Perks Scanner
+    print("\n[Step 42] Testing Member Birthday Perks Scanner v4.6...")
+    bd = http_get("/api/admin/players/birthdays?days_ahead=30")
+    assert isinstance(bd, dict) and bd.get("version") == "4.6.0"
+    assert isinstance(bd.get("upcoming"), list) and "count" in bd
+    print(f" -> [PASS] Birthday perks scanner (upcoming={bd.get('count')}) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 41 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 42 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

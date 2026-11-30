@@ -1279,7 +1279,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "4.5.0",
+        "version": "4.6.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -3326,4 +3326,63 @@ async def get_top_played_games(
         "total_sessions": total_sessions,
         "live_gamers": live_gamers,
         "games": games,
+    }
+
+
+# ------------------------------------------------------------------
+# 26. Arena v4.6: Member Birthday Perks Scanner & 1-Click Gift
+# ------------------------------------------------------------------
+
+
+def _next_birthday_date(dob: date, ref_today: date) -> date:
+    """Compute the next calendar birthday on or after ref_today, handling Feb 29."""
+    for yr in (ref_today.year, ref_today.year + 1):
+        try:
+            cand = date(yr, dob.month, dob.day)
+        except ValueError:
+            cand = date(yr, 2, 28)
+        if cand >= ref_today:
+            return cand
+    return ref_today
+
+
+@admin_v2_router.get("/players/birthdays")
+async def list_upcoming_birthdays(
+    session: SessionDep,
+    days_ahead: int = Query(30, ge=1, le=365),
+) -> dict[str, Any]:
+    """Return club members whose birthday falls within the next N days."""
+    club_tz = ZoneInfo(DEFAULT_TIMEZONE)
+    today_local = datetime.now(club_tz).date()
+    users = (
+        await session.scalars(
+            select(User).where(User.role != "admin", User.birth_date.is_not(None))
+        )
+    ).all()
+
+    upcoming: list[dict[str, Any]] = []
+    for u in users:
+        if u.birth_date is None:
+            continue
+        nxt = _next_birthday_date(u.birth_date, today_local)
+        delta = (nxt - today_local).days
+        if 0 <= delta <= days_ahead:
+            upcoming.append(
+                {
+                    "id": str(u.id),
+                    "username": u.username,
+                    "phone": u.phone,
+                    "birth_date": u.birth_date.isoformat(),
+                    "days_until": delta,
+                    "is_today": delta == 0,
+                    "balance_kzt": int(u.balance_kzt or 0),
+                }
+            )
+
+    upcoming.sort(key=lambda item: (item["days_until"], item["username"] or ""))
+    return {
+        "version": "4.6.0",
+        "window_days": days_ahead,
+        "count": len(upcoming),
+        "upcoming": upcoming,
     }

@@ -1296,6 +1296,29 @@ class AdminApiClient {
       return null;
     }
   }
+
+  async fetchUpcomingBirthdays(daysAhead = 30): Promise<{
+    count: number;
+    upcoming: Array<{
+      id: string;
+      username: string;
+      phone: string;
+      birth_date: string;
+      days_until: number;
+      is_today: boolean;
+      balance_kzt: number;
+    }>;
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/players/birthdays?days_ahead=${daysAhead}`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const api = new AdminApiClient();
