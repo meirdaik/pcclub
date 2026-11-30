@@ -16,6 +16,7 @@ export default function TicketsModal({ onClose, onNotify, onUpdated }: TicketsMo
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyRestore, setBusyRestore] = useState(false);
 
   const loadTickets = async () => {
     setLoading(true);
@@ -68,6 +69,20 @@ export default function TicketsModal({ onClose, onNotify, onUpdated }: TicketsMo
     onUpdated?.();
   };
 
+  const handleRestoreAllMaintenance = async () => {
+    adminSfx.playClick();
+    setBusyRestore(true);
+    const res = await api.clearAllMaintenance(false);
+    setBusyRestore(false);
+    if (res.ok) {
+      onNotify?.('success', `Restored ${res.restored_pcs ?? 0} maintenance PC(s) back to active`);
+      await loadTickets();
+      onUpdated?.();
+    } else {
+      onNotify?.('error', res.detail || 'Could not restore maintenance PCs');
+    }
+  };
+
   const prioColor = (p: string) =>
     p === 'HIGH' ? '#ff2e63' : p === 'MEDIUM' ? '#fbbf24' : '#00ff88';
 
@@ -107,6 +122,23 @@ export default function TicketsModal({ onClose, onNotify, onUpdated }: TicketsMo
                   : `ALL (${tickets.length})`}
               </button>
             ))}
+            <button
+              type="button"
+              disabled={busyRestore}
+              onClick={handleRestoreAllMaintenance}
+              className="cyber-button secondary"
+              style={{
+                padding: '6px 10px',
+                fontSize: '11px',
+                color: '#00ff88',
+                borderColor: 'rgba(0,255,136,0.4)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+              }}
+            >
+              <CheckCircle2 size={12} /> {busyRestore ? 'RESTORING...' : 'RESTORE PCs'}
+            </button>
             <button
               type="button"
               onClick={() => {

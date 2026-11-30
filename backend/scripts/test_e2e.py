@@ -761,8 +761,15 @@ async def run_e2e() -> None:
     assert isinstance(bd.get("upcoming"), list) and "count" in bd
     print(f" -> [PASS] Birthday perks scanner (upcoming={bd.get('count')}) verified.")
 
+    # 43. Arena v4.7: Bulk Maintenance Recovery
+    print("\n[Step 43] Testing Bulk Maintenance Recovery v4.7...")
+    clr = http_post("/api/admin/maintenance/clear-all")
+    assert isinstance(clr, dict) and clr.get("version") == "4.7.0"
+    assert int(clr.get("restored_pcs", -1)) >= 0
+    print(f" -> [PASS] Bulk maintenance clear verified (restored={clr.get('restored_pcs')}).")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 42 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 43 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

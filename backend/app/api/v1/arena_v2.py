@@ -24,7 +24,7 @@ from app.domain.loyalty import (
     calculate_cashback_kzt,
     compute_loyalty_tier,
 )
-from app.models.club import DEFAULT_TIMEZONE, Club, Pc
+from app.models.club import DEFAULT_TIMEZONE, Club, Pc, PcStatus
 from app.models.kiosk import (
     AuditLog,
     BarProduct,
@@ -1279,7 +1279,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "4.6.0",
+        "version": "4.7.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -3385,4 +3385,64 @@ async def list_upcoming_birthdays(
         "window_days": days_ahead,
         "count": len(upcoming),
         "upcoming": upcoming,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 27. Arena v4.7: Bulk Maintenance Recovery
+# ---------------------------------------------------------------------------
+
+
+@admin_v2_router.post("/maintenance/clear-all")
+async def clear_all_maintenance(
+    session: SessionDep,
+    resolve_open_tickets: bool = Query(False),
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Restore all maintenance PCs back to ACTIVE and optionally resolve open tickets."""
+    pcs = (
+        await session.scalars(select(Pc).where(Pc.status == PcStatus.MAINTENANCE))
+    ).all()
+
+    restored_labels: list[str] = []
+    for pc in pcs:
+        pc.status = PcStatus.ACTIVE
+        label = pc.label or str(pc.id)
+        restored_labels.append(label)
+        digits = "".join(filter(str.isdigit, label))
+        canonical = f"pc-{int(digits):03d}" if digits else str(pc.id)
+        await manager.send_command(canonical, "SET_MAINTENANCE", {"enabled": False})
+        if str(pc.id) != canonical:
+            await manager.send_command(str(pc.id), "SET_MAINTENANCE", {"enabled": False})
+
+    resolved_tickets = 0
+    if resolve_open_tickets:
+        open_tickets = (
+            await session.scalars(
+                select(MaintenanceTicket).where(MaintenanceTicket.status != "RESOLVED")
+            )
+        ).all()
+        now = datetime.now(UTC)
+        for ticket in open_tickets:
+            ticket.status = "RESOLVED"
+            ticket.resolution_note = ticket.resolution_note or "Bulk maintenance recovery"
+            ticket.resolved_at = ticket.resolved_at or now
+            resolved_tickets += 1
+
+    await record_audit(
+        session,
+        "MAINTENANCE_CLEAR_ALL",
+        "fleet",
+        (
+            f"Restored {len(restored_labels)} maintenance PC(s)"
+            + (f"; resolved {resolved_tickets} ticket(s)" if resolve_open_tickets else "")
+        ),
+    )
+    await session.commit()
+
+    return {
+        "version": "4.7.0",
+        "restored_pcs": len(restored_labels),
+        "restored_labels": restored_labels,
+        "resolved_tickets": resolved_tickets,
     }

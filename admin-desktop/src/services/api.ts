@@ -1319,6 +1319,35 @@ class AdminApiClient {
       return null;
     }
   }
+
+  async clearAllMaintenance(resolveOpenTickets = false): Promise<{
+    ok: boolean;
+    restored_pcs?: number;
+    resolved_tickets?: number;
+    detail?: string;
+  }> {
+    try {
+      const res = await fetch(
+        `${this.baseUrl}/api/admin/maintenance/clear-all?resolve_open_tickets=${resolveOpenTickets}`,
+        {
+          method: 'POST',
+          headers: this.authHeaders(),
+        },
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        return { ok: false, detail: err?.detail || 'Failed to restore maintenance stations' };
+      }
+      const data = await res.json();
+      return {
+        ok: true,
+        restored_pcs: data?.restored_pcs ?? 0,
+        resolved_tickets: data?.resolved_tickets ?? 0,
+      };
+    } catch {
+      return { ok: false, detail: 'Network error' };
+    }
+  }
 }
 
 export const api = new AdminApiClient();
