@@ -738,8 +738,16 @@ async def run_e2e() -> None:
     exp_cash = sh_sum.get("expected_drawer_cash_kzt")
     print(f" -> [PASS] Shift cash summary (expected_cash={exp_cash} KZT) verified.")
 
+    # 40. Arena v4.4: Tariff Zone Pricing Estimator
+    print("\n[Step 40] Testing Tariff Zone Pricing Estimator v4.4...")
+    est = http_get("/api/tariffs/estimate?zone=VIP&minutes=180&username=player1")
+    assert isinstance(est, dict) and est.get("version") == "4.4.0"
+    assert est.get("final_price_kzt", 0) > 0
+    f_price = est.get("final_price_kzt")
+    print(f" -> [PASS] Tariff zone price estimate (VIP 180m={f_price} KZT) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 39 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 40 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

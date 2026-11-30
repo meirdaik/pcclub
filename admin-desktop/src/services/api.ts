@@ -1256,6 +1256,29 @@ class AdminApiClient {
       return null;
     }
   }
+
+  async estimateTariffPrice(
+    zone: string,
+    minutes: number,
+  ): Promise<{
+    zone: string;
+    minutes: number;
+    matched_tariff: string;
+    base_price_kzt: number;
+    happy_hour_discount_pct: number;
+    final_price_kzt: number;
+  } | null> {
+    try {
+      const qs = `zone=${encodeURIComponent(zone)}&minutes=${minutes}`;
+      const res = await fetch(`${this.baseUrl}/api/tariffs/estimate?${qs}`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const api = new AdminApiClient();

@@ -26,18 +26,30 @@ export default function TariffsModal({ onClose, onNotify, onUpdated }: TariffsMo
   const [hhActive, setHhActive] = useState(false);
   const [hhPct, setHhPct] = useState(20);
   const [hhLabel, setHhLabel] = useState('Cyber Flash Happy Hour');
+  const [estZone, setEstZone] = useState<'Standard' | 'VIP'>('Standard');
+  const [estMinutes, setEstMinutes] = useState(120);
+  const [estResult, setEstResult] = useState<{
+    matched_tariff: string;
+    final_price_kzt: number;
+    happy_hour_discount_pct: number;
+  } | null>(null);
 
   const loadTariffs = useCallback(async () => {
     setLoading(true);
-    const [list, hh] = await Promise.all([api.fetchTariffs(), api.fetchHappyHour()]);
+    const [list, hh, est] = await Promise.all([
+      api.fetchTariffs(),
+      api.fetchHappyHour(),
+      api.estimateTariffPrice(estZone, estMinutes),
+    ]);
     setTariffs(list);
     if (hh) {
       setHhActive(Boolean(hh.active));
       setHhPct(Number(hh.discount_pct || 20));
       setHhLabel(hh.label || 'Cyber Flash Happy Hour');
     }
+    setEstResult(est);
     setLoading(false);
-  }, []);
+  }, [estZone, estMinutes]);
 
   const handleToggleHappyHour = async (nextActive: boolean, pct = hhPct) => {
     const res = await api.updateHappyHour(nextActive, pct, hhLabel.trim() || 'Cyber Flash Happy Hour');
@@ -184,6 +196,48 @@ export default function TariffsModal({ onClose, onNotify, onUpdated }: TariffsMo
               >
                 {hhActive ? '⏹ STOP FLASH SALE' : `⚡ ACTIVATE (-${hhPct}%)`}
               </button>
+            </div>
+          </div>
+
+          {/* Live Zone Price Estimator */}
+          <div style={{ ...styles.createCard, marginBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ ...styles.sectionLabel, marginBottom: 0 }}>🧮 QUICK PRICE QUOTE (v4.4):</span>
+              {(['Standard', 'VIP'] as const).map((z) => (
+                <button
+                  key={z}
+                  type="button"
+                  onClick={() => setEstZone(z)}
+                  className={`cyber-button ${estZone === z ? '' : 'secondary'}`}
+                  style={{ padding: '4px 10px', fontSize: '10px' }}
+                >
+                  {z.toUpperCase()}
+                </button>
+              ))}
+              {[60, 120, 180, 300].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setEstMinutes(m)}
+                  className={`cyber-button ${estMinutes === m ? '' : 'secondary'}`}
+                  style={{ padding: '4px 9px', fontSize: '10px' }}
+                >
+                  {m / 60}h
+                </button>
+              ))}
+            </div>
+            <div style={{ fontSize: '12px', color: '#cbd5e1' }}>
+              {estResult ? (
+                <>
+                  {estResult.matched_tariff}:{' '}
+                  <strong className="font-orbitron" style={{ color: '#00ff88', fontSize: '15px' }}>
+                    {estResult.final_price_kzt.toLocaleString()} ₸
+                  </strong>
+                  {estResult.happy_hour_discount_pct > 0 ? ` (-${estResult.happy_hour_discount_pct}%)` : ''}
+                </>
+              ) : (
+                'Calculating quote...'
+              )}
             </div>
           </div>
 

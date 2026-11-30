@@ -36,6 +36,7 @@ from app.models.kiosk import (
     SessionStatus,
     SnackOrder,
     SquadPost,
+    Tariff,
     Tournament,
     TournamentEntry,
     Transaction,
@@ -1278,7 +1279,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "4.3.0",
+        "version": "4.4.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -3210,4 +3211,68 @@ async def get_shift_cash_summary(session: SessionDep) -> dict[str, Any]:
         "refunds_kzt": refunds_kzt,
         "expected_drawer_cash_kzt": expected_drawer,
         "net_revenue_kzt": net_rev,
+    }
+
+
+# ------------------------------------------------------------------
+# 24. Arena v4.4: Tariff Zone Pricing Estimator (Happy Hour & Loyalty)
+# ------------------------------------------------------------------
+
+
+@public_v2_router.get("/tariffs/estimate")
+async def estimate_tariff_price(
+    session: SessionDep,
+    zone: str = "Standard",
+    minutes: int = Query(60, ge=15, le=1440),
+    username: str | None = None,
+) -> dict[str, Any]:
+    """Quote session pricing for a zone & duration with Happy Hour and loyalty cashback."""
+    active_tariffs = (
+        await session.scalars(select(Tariff).where(Tariff.is_active == True))  # noqa: E712
+    ).all()
+    zone_clean = zone.strip().lower()
+    matching = [t for t in active_tariffs if zone_clean in str(t.zone or "").lower()]
+    pool = matching or list(active_tariffs)
+
+    matched_name = f"{zone.title()} Prorated"
+    if not pool:
+        hourly = 1200 if "vip" in zone_clean else 800
+        base_price = round((hourly * minutes) / 60 / 10) * 10
+    else:
+        exact = next((t for t in pool if int(t.duration_minutes or 0) == minutes), None)
+        if exact is not None:
+            matched_name = exact.name
+            base_price = int(exact.price_kzt)
+        else:
+            ref = min(pool, key=lambda t: int(t.duration_minutes or 60))
+            per_min = float(ref.price_kzt) / max(1, int(ref.duration_minutes or 60))
+            base_price = max(100, round((per_min * minutes) / 10) * 10)
+            matched_name = f"{ref.name} (x{minutes}m)"
+
+    hh_pct = (
+        int(_HAPPY_HOUR_STATE.get("discount_pct") or 0)
+        if _HAPPY_HOUR_STATE.get("active")
+        else 0
+    )
+    final_price = max(100, round(base_price * (100 - hh_pct) / 100))
+
+    cashback_preview = 0
+    if username and username.strip():
+        clean_u = username.strip()
+        user = await session.scalar(
+            select(User).where(or_(User.username == clean_u, User.phone == clean_u)).limit(1)
+        )
+        if user:
+            spend = await get_user_lifetime_spend(session, user.id)
+            cashback_preview = calculate_cashback_kzt(final_price, spend)
+
+    return {
+        "version": "4.4.0",
+        "zone": zone,
+        "minutes": minutes,
+        "matched_tariff": matched_name,
+        "base_price_kzt": base_price,
+        "happy_hour_discount_pct": hh_pct,
+        "final_price_kzt": final_price,
+        "cashback_preview_kzt": cashback_preview,
     }
