@@ -1278,7 +1278,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "4.0.0",
+        "version": "4.1.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -3011,4 +3011,79 @@ async def get_player_rank_card(username: str, session: SessionDep) -> dict[str, 
         "favorite_game": favorite_game,
         "loyalty_tier": tier.tier,
         "cashback_pct": tier.cashback_pct,
+    }
+
+
+# ------------------------------------------------------------------
+# 21. Arena v4.1: Bar POS Category Sales Breakdown & Revenue Analytics
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/bar/sales-breakdown")
+async def get_bar_sales_breakdown(session: SessionDep) -> dict[str, Any]:
+    """Aggregate Bar POS revenue and unit velocity across menu categories."""
+    products = (await session.scalars(select(BarProduct))).all()
+    cat_by_name = {p.name.lower(): p.category for p in products}
+    price_by_name = {p.name.lower(): int(p.price_kzt or 0) for p in products}
+
+    orders = (
+        await session.scalars(select(SnackOrder).where(SnackOrder.status != "CANCELLED"))
+    ).all()
+
+    cat_stats: dict[str, dict[str, int]] = {}
+    item_stats: dict[str, dict[str, Any]] = {}
+    total_revenue = 0
+
+    for order in orders:
+        amt = int(order.amount_kzt or 0)
+        total_revenue += amt
+        raw_items = order.items if isinstance(order.items, list) else []
+        seen_cats: set[str] = set()
+        if not raw_items:
+            bucket = cat_stats.setdefault("Other", {"orders": 0, "units": 0, "rev": 0})
+            bucket["orders"] += 1
+            bucket["units"] += 1
+            bucket["rev"] += amt
+            continue
+
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                continue
+            nm = str(entry.get("name") or "Combo Item").strip()
+            qty = max(1, int(entry.get("qty") or entry.get("quantity") or 1))
+            unit_p = int(entry.get("price_kzt") or price_by_name.get(nm.lower(), 0))
+            line_rev = int(entry.get("subtotal_kzt") or (unit_p * qty))
+            cat = str(entry.get("category") or cat_by_name.get(nm.lower(), "Other"))
+
+            cb = cat_stats.setdefault(cat, {"orders": 0, "units": 0, "rev": 0})
+            if cat not in seen_cats:
+                cb["orders"] += 1
+                seen_cats.add(cat)
+            cb["units"] += qty
+            cb["rev"] += line_rev
+
+            ib = item_stats.setdefault(nm, {"name": nm, "units": 0, "revenue_kzt": 0})
+            ib["units"] += qty
+            ib["revenue_kzt"] += line_rev
+
+    categories = [
+        {
+            "category": cat,
+            "orders_count": st["orders"],
+            "units_sold": st["units"],
+            "revenue_kzt": st["rev"],
+            "share_pct": min(100, round((st["rev"] / total_revenue) * 100))
+            if total_revenue > 0
+            else 0,
+        }
+        for cat, st in sorted(cat_stats.items(), key=lambda kv: kv[1]["rev"], reverse=True)
+    ]
+    top_items = sorted(item_stats.values(), key=lambda x: x["revenue_kzt"], reverse=True)[:5]
+
+    return {
+        "version": "4.1.0",
+        "total_orders": len(orders),
+        "total_revenue_kzt": total_revenue,
+        "categories": categories,
+        "top_items": top_items,
     }

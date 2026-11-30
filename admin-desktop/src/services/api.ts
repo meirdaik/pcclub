@@ -1191,6 +1191,29 @@ class AdminApiClient {
       return false;
     }
   }
+
+  async fetchBarSalesBreakdown(): Promise<{
+    version: string;
+    total_orders: number;
+    total_revenue_kzt: number;
+    categories: Array<{
+      category: string;
+      orders_count: number;
+      units_sold: number;
+      revenue_kzt: number;
+      share_pct: number;
+    }>;
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/bar/sales-breakdown`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const api = new AdminApiClient();

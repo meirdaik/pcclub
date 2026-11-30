@@ -713,8 +713,16 @@ async def run_e2e() -> None:
     r_title = rc.get("rank_title")
     print(f" -> [PASS] Compliance Report & Cyber Rank ({r_title}) verified.")
 
+    # 37. Arena v4.1: Bar POS Category Sales Breakdown
+    print("\n[Step 37] Testing Bar POS Category Sales Breakdown v4.1...")
+    bar_brk = http_get("/api/admin/bar/sales-breakdown")
+    assert isinstance(bar_brk, dict) and bar_brk.get("version") == "4.1.0"
+    assert "categories" in bar_brk and "total_revenue_kzt" in bar_brk
+    b_rev = bar_brk.get("total_revenue_kzt")
+    print(f" -> [PASS] Bar sales breakdown (revenue={b_rev} KZT) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 36 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 37 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

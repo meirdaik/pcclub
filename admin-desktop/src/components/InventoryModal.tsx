@@ -17,6 +17,11 @@ export default function InventoryModal({ onClose, onNotify, onUpdated }: Invento
     out_of_stock_count: number;
     items: Array<{ id: string; name: string; emoji: string; stock_qty: number }>;
   } | null>(null);
+  const [salesBreakdown, setSalesBreakdown] = useState<{
+    total_orders: number;
+    total_revenue_kzt: number;
+    categories: Array<{ category: string; units_sold: number; revenue_kzt: number; share_pct: number }>;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
@@ -28,12 +33,14 @@ export default function InventoryModal({ onClose, onNotify, onUpdated }: Invento
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
-    const [rows, report] = await Promise.all([
+    const [rows, report, brk] = await Promise.all([
       api.fetchBarProducts(),
       api.fetchBarLowStock(5),
+      api.fetchBarSalesBreakdown(),
     ]);
     setProducts(rows);
     setLowStockReport(report);
+    setSalesBreakdown(brk);
     setLoading(false);
   }, []);
 
@@ -124,6 +131,51 @@ export default function InventoryModal({ onClose, onNotify, onUpdated }: Invento
               <span className="font-orbitron" style={{ fontSize: '11px', fontWeight: 800, color: '#00ff88' }}>
                 VALUATION: {lowStockReport.total_inventory_kzt.toLocaleString()} ₸
               </span>
+            </div>
+          )}
+
+          {salesBreakdown && (
+            <div style={{
+              padding: '10px 14px',
+              borderRadius: '10px',
+              backgroundColor: 'rgba(0,240,255,0.06)',
+              border: '1px solid rgba(0,240,255,0.22)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 800, color: '#00f0ff', letterSpacing: '0.8px' }}>
+                  📊 BAR SALES BREAKDOWN BY CATEGORY (v4.1)
+                </span>
+                <span style={{ fontSize: '11px', color: '#cbd5e1' }}>
+                  {salesBreakdown.total_orders} orders •{' '}
+                  <strong style={{ color: '#00ff88' }}>{salesBreakdown.total_revenue_kzt.toLocaleString()} ₸</strong>
+                </span>
+              </div>
+              {salesBreakdown.categories.length > 0 && (
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {salesBreakdown.categories.map((c) => (
+                    <div
+                      key={c.category}
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: '8px',
+                        backgroundColor: 'rgba(7,9,19,0.65)',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        fontSize: '11px',
+                        display: 'flex',
+                        gap: '6px',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <span style={{ color: '#e2e8f0', fontWeight: 700 }}>{c.category}</span>
+                      <span style={{ color: '#00ff88', fontWeight: 800 }}>{c.revenue_kzt.toLocaleString()} ₸</span>
+                      <span style={{ color: '#94a3b8' }}>({c.share_pct}%)</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
