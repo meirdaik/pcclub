@@ -43,11 +43,16 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
     open_tickets: number;
     high_priority_tickets: number;
   } | null>(null);
+  const [topGames, setTopGames] = useState<{
+    total_sessions: number;
+    live_gamers: number;
+    games: Array<{ game: string; sessions_count: number; share_pct: number; live_now: number }>;
+  } | null>(null);
   const [goalRevInput, setGoalRevInput] = useState('150000');
 
   const loadAll = async () => {
     setLoading(true);
-    const [a, s, c, logs, dig, hr, dg, rd] = await Promise.all([
+    const [a, s, c, logs, dig, hr, dg, rd, tg] = await Promise.all([
       api.fetchAnalytics(),
       api.fetchShifts(),
       api.fetchCurfewStatus(),
@@ -56,6 +61,7 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
       api.fetchHourlyActivity(),
       api.fetchDailyGoal(),
       api.fetchFleetReadiness(),
+      api.fetchTopGames(),
     ]);
     setAnalytics(a);
     setShifts(s);
@@ -65,6 +71,7 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
     setHourly(hr);
     setDailyGoal(dg);
     setReadiness(rd);
+    setTopGames(tg);
     if (dg) setGoalRevInput(String(dg.target_revenue_kzt));
     setLoading(false);
   };
@@ -534,6 +541,40 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {topGames && topGames.games.length > 0 && (
+                <div style={{ ...styles.panel, marginTop: '14px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                    <span style={styles.panelTitle}>🎮 TOP PLAYED ARENA GAMES (v4.5)</span>
+                    <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                      Live Players Now: <strong style={{ color: '#00ff88' }}>{topGames.live_gamers}</strong> • Sessions Ranked:{' '}
+                      <strong style={{ color: '#00f0ff' }}>{topGames.total_sessions}</strong>
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {topGames.games.slice(0, 5).map((g) => (
+                      <div key={g.game} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                          <span style={{ color: '#fff', fontWeight: 700 }}>
+                            {g.game}{' '}
+                            {g.live_now > 0 && (
+                              <span style={{ fontSize: '10px', color: '#00ff88', marginLeft: '6px' }}>
+                                ({g.live_now} live)
+                              </span>
+                            )}
+                          </span>
+                          <span style={{ color: '#00f0ff', fontWeight: 700 }}>
+                            {g.sessions_count} sessions ({g.share_pct}%)
+                          </span>
+                        </div>
+                        <div style={styles.barTrack}>
+                          <div style={{ width: `${Math.max(4, g.share_pct)}%`, height: '100%', background: 'linear-gradient(90deg, #00f0ff, #a855f7)' }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </>

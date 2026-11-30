@@ -1279,6 +1279,23 @@ class AdminApiClient {
       return null;
     }
   }
+
+  async fetchTopGames(): Promise<{
+    version: string;
+    total_sessions: number;
+    live_gamers: number;
+    games: Array<{ game: string; sessions_count: number; share_pct: number; live_now: number }>;
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/analytics/top-games`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const api = new AdminApiClient();

@@ -746,8 +746,16 @@ async def run_e2e() -> None:
     f_price = est.get("final_price_kzt")
     print(f" -> [PASS] Tariff zone price estimate (VIP 180m={f_price} KZT) verified.")
 
+    # 41. Arena v4.5: Top Played Arena Games Telemetry Leaderboard
+    print("\n[Step 41] Testing Top Played Games Telemetry v4.5...")
+    tg = http_get("/api/admin/analytics/top-games")
+    assert isinstance(tg, dict) and tg.get("version") == "4.5.0"
+    assert isinstance(tg.get("games"), list) and tg.get("total_sessions", 0) >= 1
+    top_g = tg["games"][0]["game"] if tg["games"] else "N/A"
+    print(f" -> [PASS] Top played games telemetry (top={top_g}) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 40 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 41 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

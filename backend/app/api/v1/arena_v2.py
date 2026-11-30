@@ -1279,7 +1279,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "4.4.0",
+        "version": "4.5.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -3275,4 +3275,55 @@ async def estimate_tariff_price(
         "happy_hour_discount_pct": hh_pct,
         "final_price_kzt": final_price,
         "cashback_preview_kzt": cashback_preview,
+    }
+
+
+# ------------------------------------------------------------------
+# 25. Arena v4.5: Top Played Arena Games Telemetry Leaderboard
+# ------------------------------------------------------------------
+
+
+@admin_v2_router.get("/analytics/top-games")
+async def get_top_played_games(
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Rank most-played games across historical sessions plus live active players."""
+    sessions = (await session.scalars(select(GamingSession))).all()
+    total_sessions = len(sessions)
+    counts: dict[str, int] = {}
+    for gs in sessions:
+        g_name = str(gs.active_game or "SENET Arena Launcher").strip()
+        counts[g_name] = counts.get(g_name, 0) + 1
+
+    pcs = (await session.scalars(select(Pc))).all()
+    all_states = manager.get_all_states()
+    live_counts: dict[str, int] = {}
+    live_gamers = 0
+    for pc in pcs:
+        digits = "".join(filter(str.isdigit, pc.label))
+        canonical = f"pc-{int(digits):03d}" if digits else pc.label.lower()
+        tel = all_states.get(canonical, {})
+        if pc.session_status == "BUSY" or str(tel.get("status") or "").upper() == "BUSY":
+            live_gamers += 1
+            lg = str(tel.get("active_game") or pc.current_game or "SENET Arena Launcher").strip()
+            live_counts[lg] = live_counts.get(lg, 0) + 1
+
+    games = [
+        {
+            "game": name,
+            "sessions_count": cnt,
+            "share_pct": min(100, round((cnt / total_sessions) * 100))
+            if total_sessions > 0
+            else 0,
+            "live_now": live_counts.get(name, 0),
+        }
+        for name, cnt in sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:8]
+    ]
+
+    return {
+        "version": "4.5.0",
+        "total_sessions": total_sessions,
+        "live_gamers": live_gamers,
+        "games": games,
     }
