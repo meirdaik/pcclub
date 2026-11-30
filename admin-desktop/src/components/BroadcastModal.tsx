@@ -306,7 +306,7 @@ export default function BroadcastModal({ pcs, onClose }: BroadcastModalProps) {
           {/* Quick Presets */}
           <div style={{ marginBottom: '16px' }}>
             <label style={styles.label}>QUICK ANNOUNCEMENT PRESETS</label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '6px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', marginTop: '6px' }}>
               {presets.map((p, idx) => (
                 <button
                   key={idx}

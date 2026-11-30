@@ -61,6 +61,10 @@ _TV_BANNER_STATE: dict[str, Any] = {
     "accent": "cyan",
     "updated_at": None,
 }
+_DAILY_GOAL_STATE: dict[str, int] = {
+    "target_revenue_kzt": 150000,
+    "target_sessions": 40,
+}
 _BOOT_TIME = datetime.now(UTC)
 
 
@@ -1274,7 +1278,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "3.8.0",
+        "version": "3.9.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2770,3 +2774,121 @@ async def update_tv_banner(
     )
     await session.commit()
     return {"ok": True, "version": "3.8.0", **_TV_BANNER_STATE}
+
+
+# ------------------------------------------------------------------
+# 19. Arena v3.9: Daily Arena Revenue Goal Tracker & Fleet Readiness
+# ------------------------------------------------------------------
+
+
+class DailyGoalUpdateRequest(BaseModel):
+    target_revenue_kzt: int = Field(ge=1000, le=10000000)
+    target_sessions: int = Field(ge=1, le=5000)
+
+
+async def _compute_daily_goal(session: SessionDep) -> dict[str, Any]:
+    club_tz = ZoneInfo(DEFAULT_TIMEZONE)
+    now_local = datetime.now(club_tz)
+    today_date = now_local.date()
+
+    txs = (await session.scalars(select(Transaction))).all()
+    today_revenue = 0
+    for tx in txs:
+        if int(tx.amount_kzt or 0) <= 0 or tx.created_at is None:
+            continue
+        dt = tx.created_at
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        if dt.astimezone(club_tz).date() == today_date:
+            today_revenue += int(tx.amount_kzt or 0)
+
+    sessions = (await session.scalars(select(GamingSession))).all()
+    today_sessions = 0
+    for gs in sessions:
+        dt = gs.start_time
+        if dt is None:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        if dt.astimezone(club_tz).date() == today_date:
+            today_sessions += 1
+
+    target_rev = max(1, int(_DAILY_GOAL_STATE["target_revenue_kzt"]))
+    target_sess = max(1, int(_DAILY_GOAL_STATE["target_sessions"]))
+    rev_pct = min(100, round((today_revenue / target_rev) * 100))
+    sess_pct = min(100, round((today_sessions / target_sess) * 100))
+    remaining_kzt = max(0, target_rev - today_revenue)
+    status = "ACHIEVED" if rev_pct >= 100 else ("ON_TRACK" if rev_pct >= 50 else "PUSH")
+    return {
+        "version": "3.9.0",
+        "date": today_date.isoformat(),
+        "timezone": DEFAULT_TIMEZONE,
+        "current_revenue_kzt": today_revenue,
+        "target_revenue_kzt": target_rev,
+        "revenue_pct": rev_pct,
+        "current_sessions": today_sessions,
+        "target_sessions": target_sess,
+        "sessions_pct": sess_pct,
+        "remaining_kzt": remaining_kzt,
+        "status": status,
+    }
+
+
+@admin_v2_router.get("/daily-goal")
+async def get_daily_goal(session: SessionDep) -> dict[str, Any]:
+    """Return today's local revenue & session goal progress."""
+    return await _compute_daily_goal(session)
+
+
+@admin_v2_router.post("/daily-goal")
+async def update_daily_goal(
+    body: DailyGoalUpdateRequest,
+    session: SessionDep,
+) -> dict[str, Any]:
+    """Update daily arena revenue and session targets with audit log entry."""
+    _DAILY_GOAL_STATE["target_revenue_kzt"] = body.target_revenue_kzt
+    _DAILY_GOAL_STATE["target_sessions"] = body.target_sessions
+    await record_audit(
+        session,
+        "DAILY_GOAL_UPDATED",
+        "ARENA_TARGET",
+        f"rev={body.target_revenue_kzt} KZT, sessions={body.target_sessions}",
+    )
+    await session.commit()
+    return await _compute_daily_goal(session)
+
+
+@admin_v2_router.get("/maintenance/readiness")
+async def get_fleet_readiness(session: SessionDep) -> dict[str, Any]:
+    """Compute overall station fleet readiness score (0-100) from PC states & open tickets."""
+    pcs = (await session.scalars(select(Pc))).all()
+    total_pcs = len(pcs)
+    maintenance_pcs = sum(1 for p in pcs if str(p.status or "").lower() == "maintenance")
+    ready_pcs = max(0, total_pcs - maintenance_pcs)
+
+    open_tickets_rows = (
+        await session.scalars(
+            select(MaintenanceTicket).where(MaintenanceTicket.status != "RESOLVED")
+        )
+    ).all()
+    open_tickets = len(open_tickets_rows)
+    high_prio = sum(
+        1 for t in open_tickets_rows if str(t.priority or "").upper() == "HIGH"
+    )
+
+    if total_pcs == 0:
+        score = 100
+    else:
+        base_pct = round((ready_pcs / total_pcs) * 100)
+        penalty = min(40, open_tickets * 4 + high_prio * 6)
+        score = max(0, base_pct - penalty)
+
+    return {
+        "version": "3.9.0",
+        "readiness_score_pct": score,
+        "total_pcs": total_pcs,
+        "ready_pcs": ready_pcs,
+        "maintenance_pcs": maintenance_pcs,
+        "open_tickets": open_tickets,
+        "high_priority_tickets": high_prio,
+    }

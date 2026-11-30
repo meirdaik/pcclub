@@ -25,16 +25,37 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
     total_sessions: number;
     hours: Array<{ hour: number; label: string; sessions: number; revenue_kzt: number }>;
   } | null>(null);
+  const [dailyGoal, setDailyGoal] = useState<{
+    current_revenue_kzt: number;
+    target_revenue_kzt: number;
+    revenue_pct: number;
+    current_sessions: number;
+    target_sessions: number;
+    sessions_pct: number;
+    remaining_kzt: number;
+    status: string;
+  } | null>(null);
+  const [readiness, setReadiness] = useState<{
+    readiness_score_pct: number;
+    total_pcs: number;
+    ready_pcs: number;
+    maintenance_pcs: number;
+    open_tickets: number;
+    high_priority_tickets: number;
+  } | null>(null);
+  const [goalRevInput, setGoalRevInput] = useState('150000');
 
   const loadAll = async () => {
     setLoading(true);
-    const [a, s, c, logs, dig, hr] = await Promise.all([
+    const [a, s, c, logs, dig, hr, dg, rd] = await Promise.all([
       api.fetchAnalytics(),
       api.fetchShifts(),
       api.fetchCurfewStatus(),
       api.fetchAuditLogs(),
       api.fetchExecutiveDigest(),
       api.fetchHourlyActivity(),
+      api.fetchDailyGoal(),
+      api.fetchFleetReadiness(),
     ]);
     setAnalytics(a);
     setShifts(s);
@@ -42,7 +63,21 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
     setAuditLogs(logs);
     setDigest(dig);
     setHourly(hr);
+    setDailyGoal(dg);
+    setReadiness(rd);
+    if (dg) setGoalRevInput(String(dg.target_revenue_kzt));
     setLoading(false);
+  };
+
+  const handleSaveGoal = async () => {
+    const rev = Math.max(1000, Number(goalRevInput) || 150000);
+    setBusyAction(true);
+    const updated = await api.updateDailyGoal(rev, dailyGoal?.target_sessions || 40);
+    setBusyAction(false);
+    if (updated) {
+      setDailyGoal(updated);
+      onNotify?.('success', `Daily revenue goal updated to ${rev.toLocaleString()} ₸`);
+    }
   };
 
   useEffect(() => {
@@ -446,6 +481,59 @@ export default function AnalyticsModal({ onClose, onNotify, onRefresh }: Analyti
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {(dailyGoal || readiness) && (
+                <div style={{ ...styles.twoCol, marginTop: '14px' }}>
+                  {dailyGoal && (
+                    <div style={styles.panel}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                        <span style={styles.panelTitle}>🎯 DAILY ARENA GOAL (v3.9)</span>
+                        <span style={{ fontSize: '10px', fontWeight: 800, color: dailyGoal.status === 'ACHIEVED' ? '#00ff88' : '#00f0ff' }}>
+                          {dailyGoal.status} • {dailyGoal.revenue_pct}%
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#cbd5e1', marginBottom: '8px' }}>
+                        Today: <strong style={{ color: '#00ff88' }}>{dailyGoal.current_revenue_kzt.toLocaleString()} ₸</strong> /{' '}
+                        {dailyGoal.target_revenue_kzt.toLocaleString()} ₸ • {dailyGoal.current_sessions} sessions
+                      </div>
+                      <div style={styles.barTrack}>
+                        <div style={{ width: `${dailyGoal.revenue_pct}%`, height: '100%', background: 'linear-gradient(90deg, #00f0ff, #00ff88)' }} />
+                      </div>
+                      <div style={{ display: 'flex', gap: '8px', marginTop: '10px', alignItems: 'center' }}>
+                        <input
+                          type="number"
+                          min={1000}
+                          step={5000}
+                          value={goalRevInput}
+                          onChange={(e) => setGoalRevInput(e.target.value)}
+                          className="cyber-input"
+                          style={{ flex: 1, padding: '6px 8px', fontSize: '11px' }}
+                        />
+                        <button type="button" disabled={busyAction} onClick={handleSaveGoal} className="cyber-button secondary" style={{ padding: '6px 10px', fontSize: '10px' }}>
+                          SET GOAL
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {readiness && (
+                    <div style={styles.panel}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                        <span style={styles.panelTitle}>🛠️ FLEET READINESS INDEX (v3.9)</span>
+                        <span className="font-orbitron" style={{ fontSize: '16px', fontWeight: 900, color: readiness.readiness_score_pct >= 80 ? '#00ff88' : '#fbbf24' }}>
+                          {readiness.readiness_score_pct}%
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#cbd5e1', marginBottom: '8px' }}>
+                        Ready PCs: <strong style={{ color: '#00f0ff' }}>{readiness.ready_pcs}/{readiness.total_pcs}</strong> • Open Tickets:{' '}
+                        <strong style={{ color: '#fbbf24' }}>{readiness.open_tickets}</strong> (High: {readiness.high_priority_tickets})
+                      </div>
+                      <div style={styles.barTrack}>
+                        <div style={{ width: `${readiness.readiness_score_pct}%`, height: '100%', backgroundColor: readiness.readiness_score_pct >= 80 ? '#00ff88' : '#fbbf24' }} />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </>

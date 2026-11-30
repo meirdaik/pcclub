@@ -1112,6 +1112,63 @@ class AdminApiClient {
       return { ok: false, detail: 'Failed to update Lobby TV banner' };
     }
   }
+
+  async fetchDailyGoal(): Promise<{
+    current_revenue_kzt: number;
+    target_revenue_kzt: number;
+    revenue_pct: number;
+    current_sessions: number;
+    target_sessions: number;
+    sessions_pct: number;
+    remaining_kzt: number;
+    status: string;
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/daily-goal`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async updateDailyGoal(targetRevenueKzt: number, targetSessions: number): Promise<any | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/daily-goal`, {
+        method: 'POST',
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          target_revenue_kzt: targetRevenueKzt,
+          target_sessions: targetSessions,
+        }),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchFleetReadiness(): Promise<{
+    readiness_score_pct: number;
+    total_pcs: number;
+    ready_pcs: number;
+    maintenance_pcs: number;
+    open_tickets: number;
+    high_priority_tickets: number;
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/maintenance/readiness`, {
+        headers: this.authHeaders(),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const api = new AdminApiClient();

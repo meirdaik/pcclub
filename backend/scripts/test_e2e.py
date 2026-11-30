@@ -691,8 +691,20 @@ async def run_e2e() -> None:
     http_post("/api/admin/tv-banner", {"active": False, "message": "", "accent": "cyan"})
     print(" -> [PASS] Lobby TV v2 banner & live-board metadata verified.")
 
+    # 35. Arena v3.9: Daily Arena Goal Tracker & Fleet Readiness Index
+    print("\n[Step 35] Testing Daily Goal & Fleet Readiness v3.9...")
+    dg = http_post(
+        "/api/admin/daily-goal",
+        {"target_revenue_kzt": 150000, "target_sessions": 40},
+    )
+    assert isinstance(dg, dict) and dg.get("version") == "3.9.0"
+    rd = http_get("/api/admin/maintenance/readiness")
+    assert isinstance(rd, dict) and "readiness_score_pct" in rd
+    score = rd.get("readiness_score_pct")
+    print(f" -> [PASS] Daily Goal & Fleet Readiness ({score}%) verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 34 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 35 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 
