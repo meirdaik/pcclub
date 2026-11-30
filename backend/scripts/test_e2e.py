@@ -646,8 +646,41 @@ async def run_e2e() -> None:
     peak_hr = heatmap.get("peak_hour")
     print(f" -> [PASS] 24-hour heatmap verified (peak_hour={peak_hr}).")
 
+    # 33. Arena v3.7: P2P Gift Transfer & Cashier Wallet Refund/Compensation
+    print("\n[Step 33] Testing P2P Gift Transfer & Cashier Refund v3.7...")
+    users_list = http_get("/api/admin/users")
+    p1 = next((u for u in users_list if u.get("username") == "player1"), None)
+    assert p1 is not None
+    comp = http_post(
+        f"/api/admin/users/{p1['id']}/refund",
+        {"amount_kzt": 600, "mode": "COMPENSATION_CREDIT", "reason": "E2E bonus"},
+    )
+    assert comp.get("balance_kzt", 0) >= 600
+    ref_res = http_post(
+        f"/api/admin/users/{p1['id']}/refund",
+        {"amount_kzt": 600, "mode": "DEDUCT_REFUND", "reason": "E2E settle"},
+    )
+    assert ref_res.get("ok") is True
+    other = next((u for u in users_list if u.get("username") not in ("player1", "admin")), None)
+    if other:
+        http_post(
+            f"/api/admin/users/{p1['id']}/topup",
+            {"amount_kzt": 500, "method": "CASH", "note": "E2E gift seed"},
+        )
+        gift = http_post(
+            "/api/players/gift-balance",
+            {
+                "sender_username": "player1",
+                "recipient_username": other["username"],
+                "amount_kzt": 300,
+                "note": "E2E GG",
+            },
+        )
+        assert gift.get("ok") is True
+    print(" -> [PASS] P2P gift transfer & cashier wallet adjustment verified.")
+
     print("\n" + "=" * 65)
-    print(">>> ALL 32 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
+    print(">>> ALL 33 E2E AUTOMATED VERIFICATION TESTS PASSED SUCCESSFULLY! <<<")
     print("=" * 65)
 
 

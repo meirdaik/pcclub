@@ -1058,6 +1058,26 @@ class AdminApiClient {
       return null;
     }
   }
+
+  async refundUser(
+    userId: string,
+    amountKzt: number,
+    mode: 'DEDUCT_REFUND' | 'COMPENSATION_CREDIT',
+    reason: string,
+  ): Promise<{ ok: boolean; balance_kzt?: number; detail?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/admin/users/${encodeURIComponent(userId)}/refund`, {
+        method: 'POST',
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ amount_kzt: amountKzt, mode, reason: reason || 'Cashier adjustment' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) return { ok: true, balance_kzt: data.balance_kzt, detail: data.detail };
+      return { ok: false, detail: data?.error?.message || data?.detail || 'Adjustment failed' };
+    } catch {
+      return { ok: false, detail: 'Network error adjusting wallet' };
+    }
+  }
 }
 
 export const api = new AdminApiClient();

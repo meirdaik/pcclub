@@ -59,6 +59,8 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
   const [topupAmount, setTopupAmount] = useState('2000');
   const [topupMethod, setTopupMethod] = useState<'CASH' | 'KASPI' | 'CARD' | 'BONUS'>('KASPI');
   const [topupNote, setTopupNote] = useState('');
+  const [refundAmount, setRefundAmount] = useState('500');
+  const [refundReason, setRefundReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   // Quick walk-in registration form
@@ -142,6 +144,29 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
       onUpdated?.();
     } else {
       onNotify('error', res.detail || 'Top-up failed');
+    }
+  };
+
+  const handleWalletAdjust = async (mode: 'DEDUCT_REFUND' | 'COMPENSATION_CREDIT') => {
+    if (!selected) return;
+    const amt = Math.max(100, Number(refundAmount) || 0);
+    setSubmitting(true);
+    const res = await api.refundUser(
+      selected.id,
+      amt,
+      mode,
+      refundReason.trim() || (mode === 'DEDUCT_REFUND' ? 'Cashier cash refund' : 'Goodwill bonus'),
+    );
+    setSubmitting(false);
+    if (res.ok) {
+      onNotify('success', res.detail || 'Wallet updated');
+      setRefundReason('');
+      await loadUsers(search);
+      const txs = await api.fetchUserTransactions(selected.id);
+      setTransactions(txs);
+      onUpdated?.();
+    } else {
+      onNotify('error', res.detail || 'Wallet adjustment failed');
     }
   };
 
@@ -559,6 +584,51 @@ export default function PlayersModal({ onClose, onNotify, onUpdated }: PlayersMo
                         style={{ padding: '8px 16px', fontSize: '12px' }}
                       >
                         DEPOSIT
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Cashier Refund & Compensation Adjust */}
+                  <div style={styles.topupBox}>
+                    <div style={{ ...styles.sectionLabel, marginBottom: '8px', color: '#fbbf24' }}>
+                      💸 CASHIER REFUND / BONUS ADJUST
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <input
+                        type="number"
+                        min={100}
+                        step={100}
+                        className="cyber-input"
+                        value={refundAmount}
+                        onChange={(e) => setRefundAmount(e.target.value)}
+                        placeholder="KZT"
+                        style={{ width: '100px', padding: '7px 10px' }}
+                      />
+                      <input
+                        type="text"
+                        className="cyber-input"
+                        value={refundReason}
+                        onChange={(e) => setRefundReason(e.target.value)}
+                        placeholder="Refund or bonus reason..."
+                        style={{ flex: 1, minWidth: '140px', padding: '7px 10px' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => handleWalletAdjust('DEDUCT_REFUND')}
+                        className="cyber-button danger"
+                        style={{ padding: '7px 12px', fontSize: '11px' }}
+                      >
+                        - REFUND
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => handleWalletAdjust('COMPENSATION_CREDIT')}
+                        className="cyber-button secondary"
+                        style={{ padding: '7px 12px', fontSize: '11px', color: '#00ff88', borderColor: 'rgba(0,255,136,0.4)' }}
+                      >
+                        + BONUS
                       </button>
                     </div>
                   </div>

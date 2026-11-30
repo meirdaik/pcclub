@@ -47,6 +47,45 @@ export default function KaspiTopUpModal({
   const [promoLoading, setPromoLoading] = useState(false);
   const [promoFeedback, setPromoFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
+  // P2P gift transfer state
+  const [giftRecipient, setGiftRecipient] = useState('');
+  const [giftAmount, setGiftAmount] = useState('500');
+  const [giftLoading, setGiftLoading] = useState(false);
+  const [giftFeedback, setGiftFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const handleGiftTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = giftRecipient.trim();
+    const amt = Math.max(100, Number(giftAmount) || 0);
+    if (!target) return;
+    setGiftLoading(true);
+    setGiftFeedback(null);
+    try {
+      const res = await fetch(`${serverUrl}/api/players/gift-balance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sender_username: username,
+          recipient_username: target,
+          amount_kzt: amt,
+          note: 'Arena Kiosk gift',
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.ok) {
+        setGiftFeedback({ ok: true, msg: json.detail || `Sent ${amt} ₸ to ${target}` });
+        onBalanceUpdated(Number(json.sender_balance_kzt), `🎁 ${json.detail}`);
+        setGiftRecipient('');
+      } else {
+        setGiftFeedback({ ok: false, msg: json?.detail || json?.error?.message || 'Gift transfer failed.' });
+      }
+    } catch {
+      setGiftFeedback({ ok: false, msg: 'Server offline — gift transfer unavailable.' });
+    } finally {
+      setGiftLoading(false);
+    }
+  };
+
   const handleInitKaspi = async (overrideAmount?: number) => {
     const targetAmt = overrideAmount ?? amount;
     if (targetAmt < 500) {
@@ -360,6 +399,48 @@ export default function KaspiTopUpModal({
                 ))}
               </div>
             </div>
+
+            <form
+              onSubmit={handleGiftTransfer}
+              style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: '8px' }}
+            >
+              <div style={{ fontSize: '10px', color: '#00f0ff', letterSpacing: '1px', fontWeight: 800 }}>
+                🎁 GIFT KZT TO FRIEND
+              </div>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <input
+                  type="text"
+                  value={giftRecipient}
+                  onChange={(e) => setGiftRecipient(e.target.value)}
+                  className="cyber-input"
+                  placeholder="Friend username"
+                  style={{ flex: 1, padding: '8px 10px', fontSize: '12px' }}
+                />
+                <input
+                  type="number"
+                  min={100}
+                  max={50000}
+                  step={100}
+                  value={giftAmount}
+                  onChange={(e) => setGiftAmount(e.target.value)}
+                  className="cyber-input"
+                  style={{ width: '88px', padding: '8px 10px', fontSize: '12px' }}
+                />
+                <button
+                  type="submit"
+                  disabled={giftLoading || !giftRecipient.trim()}
+                  className="cyber-button secondary"
+                  style={{ padding: '8px 12px', fontSize: '11px', color: '#00ff88', borderColor: 'rgba(0,255,136,0.4)' }}
+                >
+                  {giftLoading ? '...' : 'SEND'}
+                </button>
+              </div>
+              {giftFeedback && (
+                <div style={{ fontSize: '11px', color: giftFeedback.ok ? '#6ee7b7' : '#fda4af', fontWeight: 600 }}>
+                  {giftFeedback.msg}
+                </div>
+              )}
+            </form>
           </div>
         </div>
       </div>

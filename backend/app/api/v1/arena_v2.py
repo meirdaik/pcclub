@@ -1268,7 +1268,7 @@ async def get_security_status(
     audit_count = (await session.scalar(select(func.count(AuditLog.id)))) or 0
     return {
         "environment": settings.environment,
-        "version": "3.6.0",
+        "version": "3.7.0",
         "security_headers": True,
         "rate_limiter": settings.environment != "test",
         "admin_token_enforced": bool(settings.admin_api_key),
@@ -2562,4 +2562,162 @@ async def get_hourly_activity_heatmap(session: SessionDep) -> dict[str, Any]:
         "peak_hour": peak_bucket["label"],
         "peak_sessions": peak_bucket["sessions"],
         "hours": buckets,
+    }
+
+
+# ------------------------------------------------------------------
+# 17. Arena v3.7: P2P KZT Gift Transfer & Cashier Refund/Adjustment
+# ------------------------------------------------------------------
+
+
+class GiftBalanceRequest(BaseModel):
+    sender_username: str = Field(min_length=2, max_length=80)
+    recipient_username: str = Field(min_length=2, max_length=80)
+    amount_kzt: int = Field(ge=100, le=50000)
+    note: str = Field(default="", max_length=120)
+
+
+class AdminRefundRequest(BaseModel):
+    amount_kzt: int = Field(ge=100, le=500000)
+    mode: str = Field(default="DEDUCT_REFUND", pattern="^(DEDUCT_REFUND|COMPENSATION_CREDIT)$")
+    reason: str = Field(default="Cashier wallet adjustment", min_length=2, max_length=160)
+
+
+async def _push_user_balance_ws(
+    session: SessionDep,
+    manager: PcSessionManager,
+    user: User,
+    delta_kzt: int,
+    method: str,
+) -> None:
+    pcs = (
+        await session.scalars(
+            select(Pc).where(Pc.current_user_id == user.id, Pc.session_status == "BUSY")
+        )
+    ).all()
+    payload = {"balance": user.balance_kzt, "added_kzt": delta_kzt, "method": method}
+    for pc in pcs:
+        sent = await manager.send_command(pc.label, "BALANCE_UPDATE", payload)
+        if not sent:
+            await manager.send_command(str(pc.id), "BALANCE_UPDATE", payload)
+
+
+@public_v2_router.post("/players/gift-balance")
+async def gift_player_balance(
+    body: GiftBalanceRequest,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Transfer KZT wallet balance atomically from one club member to another."""
+    sender_key = body.sender_username.strip()
+    recipient_key = body.recipient_username.strip()
+    sender = await session.scalar(
+        select(User).where(or_(User.username == sender_key, User.phone == sender_key)).limit(1)
+    )
+    recipient = await session.scalar(
+        select(User)
+        .where(or_(User.username == recipient_key, User.phone == recipient_key))
+        .limit(1)
+    )
+    if not sender:
+        raise HTTPException(status_code=404, detail=f"Sender '{sender_key}' not found.")
+    if not recipient:
+        raise HTTPException(status_code=404, detail=f"Recipient '{recipient_key}' not found.")
+    if sender.id == recipient.id:
+        raise HTTPException(status_code=400, detail="Cannot transfer balance to yourself.")
+    if sender.is_blocked or recipient.is_blocked:
+        raise HTTPException(status_code=403, detail="Blocked accounts cannot participate in gifts.")
+    if int(sender.balance_kzt or 0) < body.amount_kzt:
+        raise HTTPException(status_code=400, detail="Insufficient balance for gift transfer.")
+
+    sender.balance_kzt = int(sender.balance_kzt or 0) - body.amount_kzt
+    recipient.balance_kzt = int(recipient.balance_kzt or 0) + body.amount_kzt
+    memo = f" ({body.note.strip()})" if body.note.strip() else ""
+    session.add_all(
+        [
+            Transaction(
+                user_id=sender.id,
+                amount_kzt=-body.amount_kzt,
+                type="GIFT_OUT",
+                description=f"Gift sent to @{recipient.username}{memo}",
+                status="SUCCEEDED",
+            ),
+            Transaction(
+                user_id=recipient.id,
+                amount_kzt=body.amount_kzt,
+                type="GIFT_IN",
+                description=f"Gift received from @{sender.username}{memo}",
+                status="SUCCEEDED",
+            ),
+        ]
+    )
+    await record_audit(
+        session,
+        "PLAYER_GIFT_TRANSFER",
+        f"{sender.username} -> {recipient.username}",
+        f"{body.amount_kzt} KZT{memo}",
+        actor=sender.username or "Player",
+    )
+    await session.commit()
+    await _push_user_balance_ws(session, manager, sender, -body.amount_kzt, "GIFT_OUT")
+    await _push_user_balance_ws(session, manager, recipient, body.amount_kzt, "GIFT_IN")
+    return {
+        "ok": True,
+        "amount_kzt": body.amount_kzt,
+        "sender_balance_kzt": int(sender.balance_kzt),
+        "recipient_balance_kzt": int(recipient.balance_kzt),
+        "detail": f"Sent {body.amount_kzt:,} ₸ gift to @{recipient.username}!",
+    }
+
+
+@admin_v2_router.post("/users/{user_id}/refund")
+async def admin_wallet_adjustment(
+    user_id: str,
+    body: AdminRefundRequest,
+    session: SessionDep,
+    manager: PcSessionManager = Depends(get_pc_session_manager),
+) -> dict[str, Any]:
+    """Process a cashier wallet refund deduction or goodwill compensation credit."""
+    try:
+        uid = uuid.UUID(user_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Player not found.") from None
+    user = await session.get(User, uid)
+    if not user:
+        raise HTTPException(status_code=404, detail="Player not found.")
+
+    if body.mode == "DEDUCT_REFUND":
+        if int(user.balance_kzt or 0) < body.amount_kzt:
+            raise HTTPException(
+                status_code=400, detail="Balance lower than requested refund amount."
+            )
+        delta = -body.amount_kzt
+        tx_type = "REFUND"
+    else:
+        delta = body.amount_kzt
+        tx_type = "COMPENSATION"
+
+    user.balance_kzt = int(user.balance_kzt or 0) + delta
+    session.add(
+        Transaction(
+            user_id=user.id,
+            amount_kzt=delta,
+            type=tx_type,
+            description=f"{tx_type}: {body.reason.strip()}",
+            status="SUCCEEDED",
+        )
+    )
+    await record_audit(
+        session,
+        "WALLET_ADJUSTMENT",
+        user.username or user.phone,
+        f"{tx_type} {delta:+} KZT ({body.reason.strip()})",
+    )
+    await session.commit()
+    await _push_user_balance_ws(session, manager, user, delta, tx_type)
+    return {
+        "ok": True,
+        "balance_kzt": int(user.balance_kzt),
+        "mode": body.mode,
+        "detail": f"{tx_type} {delta:+,} ₸ applied to @{user.username}",
     }
